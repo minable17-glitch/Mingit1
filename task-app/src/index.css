@@ -1481,3 +1481,25 @@ html { font-size: 16px; }
 .chair-list { list-style: none; margin: 8px 0; padding: 0; }
 .chair-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .chair-n { color: #B3321F; font-weight: 700; min-width: 3em; }
+
+/* ── 홈: 목록 / 달력 (폰은 골라 보기, 넓은 화면은 나란히) ── */
+.home-view { margin: 4px 0 12px; }
+.brief-cols.view-list .brief-cal, .brief-cols.view-cal .brief-main { display: none; }
+.brief-cal .cal { margin-bottom: 12px; }
+
+/* ── 컴퓨터: 화면을 꽉 차게, 조금 크게 ── */
+@media (min-width: 1100px) {
+  .app { max-width: 1320px; padding-left: 32px; padding-right: 32px; zoom: 1.08; }
+  .home-view { display: none; }
+  .brief-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 0 24px; align-items: start; }
+  .brief-cols.view-list .brief-cal, .brief-cols.view-cal .brief-main { display: block; }
+  .brief-cal { position: sticky; top: 12px; }
+  .brief-cal .cal-cell { min-height: 92px; }
+  .note-page { max-width: 880px; }
+  .sheet { max-width: 760px; }
+}
+@media (min-width: 1500px) {
+  .app { zoom: 1.15; }
+}
+@media print { .app { zoom: 1 !important; } }
+@media (min-width: 1100px) { .brief-cal .cal-chip { font-size: 0.74rem; line-height: 1.4; } }

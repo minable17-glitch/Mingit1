@@ -10,6 +10,7 @@ import TodayCard from './TodayCard.jsx';
 import { buildToday, isDayItem } from '../lib/today.js';
 import { ThrowBox, ThrowIn } from './ThrowBox.jsx';
 import DropOverlay from './DropOverlay.jsx';
+import Calendar from './Calendar.jsx';
 import { nameCapture } from '../lib/files.js';
 
 // 브리핑(첫 화면): "오늘 뭘 해야 하지?"에만 집중.
@@ -24,6 +25,9 @@ export default function Briefing({
   const [sheet, setSheet] = useState(null); // null | 'new' | 'throw' : + 버튼으로 여는 입력 시트
   const [files, setFiles] = useState([]); // 던져넣기에 같이 담을 파일
   const [allDue, setAllDue] = useState(false);
+  // 폰: 목록 / 달력 중 하나 (컴퓨터 넓은 화면은 둘 다 나란히)
+  const [view, setViewState] = useState(() => { try { return localStorage.getItem('task-keeper.home-view') || 'list'; } catch { return 'list'; } });
+  const setView = (v) => { setViewState(v); try { localStorage.setItem('task-keeper.home-view', v); } catch { /* 괜찮음 */ } };
 
   const all = sortForBriefing(tasks, today, settings.neglect_days, settings.waiting_days);
   const counts = all.reduce(
@@ -67,40 +71,52 @@ export default function Briefing({
         <span className="muted">전체 보기 ›</span>
       </button>
 
-      <PrivacyNotice />
-      {inboxCount > 0 && <button className="line-note" onClick={() => onOpenScreen({ type: 'inbox' })}><span className="grow">메일에서 온 업무 제안 {inboxCount}건</span><span aria-hidden="true">›</span></button>}
-      {isFriday && <button className="line-note" onClick={() => onOpenScreen({ type: 'review' })}><span className="grow">금요일이에요. 5분 주간 회고 하기</span><span aria-hidden="true">›</span></button>}
-      {slot && (tasks.length > 0 || plannedNow.length > 0) && (
-        <SpareTime slot={slot} tasks={tasks} settings={settings} onOpen={onOpen} planned={plannedNow} reload={reload} />
-      )}
-      <ThrowBox items={throwItems} tasks={tasks} categories={categories} todayItems={todayItems} showClass={showClass} reload={reload} onOpenScreen={onOpenScreen} />
+      <div className="seg home-view" role="tablist" aria-label="보기">
+        <button role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>목록</button>
+        <button role="tab" aria-selected={view === 'cal'} className={view === 'cal' ? 'on' : ''} onClick={() => setView('cal')}>달력</button>
+      </div>
 
-      <section className="block due-card">
-        <div className="card-head">
-          <h2>마감</h2>
-          <span className="small muted">오늘 · 지난 마감</span>
+      <div className={`brief-cols view-${view}`}>
+        <div className="brief-main">
+          <PrivacyNotice />
+          {inboxCount > 0 && <button className="line-note" onClick={() => onOpenScreen({ type: 'inbox' })}><span className="grow">메일에서 온 업무 제안 {inboxCount}건</span><span aria-hidden="true">›</span></button>}
+          {isFriday && <button className="line-note" onClick={() => onOpenScreen({ type: 'review' })}><span className="grow">금요일이에요. 5분 주간 회고 하기</span><span aria-hidden="true">›</span></button>}
+          {slot && (tasks.length > 0 || plannedNow.length > 0) && (
+            <SpareTime slot={slot} tasks={tasks} settings={settings} onOpen={onOpen} planned={plannedNow} reload={reload} />
+          )}
+          <ThrowBox items={throwItems} tasks={tasks} categories={categories} todayItems={todayItems} showClass={showClass} reload={reload} onOpenScreen={onOpenScreen} />
+
+          <section className="block due-card">
+            <div className="card-head">
+              <h2>마감</h2>
+              <span className="small muted">오늘 · 지난 마감</span>
+            </div>
+            {due.length === 0 ? <p className="small muted">오늘 마감이나 지난 마감이 없어요.</p> : (
+              <ul className="due-list">
+                {(allDue ? due : due.slice(0, DUE_SHOWN)).map((d) => (
+                  <li key={d.key}>
+                    <button className="due-row" onClick={() => onOpen(d.task.id)}>
+                      <span className="grow">
+                        <b>{d.step ? d.step.title : d.task.title}</b>
+                        <span className="small muted">{d.step ? d.task.title : (d.task.waiting_on ? `${d.task.waiting_on} 기다리는 중` : d.task.next_action)}</span>
+                      </span>
+                      <span className={d.overdue ? 'due-label hot' : 'due-label'}>{dueLabel(d.date, today).replace(' 마감', '')}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {due.length > DUE_SHOWN && <button className="link small" onClick={() => setAllDue(!allDue)}>{allDue ? '접기' : `${due.length - DUE_SHOWN}개 더 보기`}</button>}
+          </section>
+
+          <TodayCard tasks={tasks} reminders={reminders} items={todayItems} today={today} settings={settings} reload={reload} onOpen={onOpen} onOpenTimetable={() => onOpenScreen({ type: 'timetable' })} showDue={false} />
+
+          <button className="link more-link" onClick={() => onTab?.('balance')}>진행 중인 업무 {tasks.length}개 모두 보기 ›</button>
         </div>
-        {due.length === 0 ? <p className="small muted">오늘 마감이나 지난 마감이 없어요.</p> : (
-          <ul className="due-list">
-            {(allDue ? due : due.slice(0, DUE_SHOWN)).map((d) => (
-              <li key={d.key}>
-                <button className="due-row" onClick={() => onOpen(d.task.id)}>
-                  <span className="grow">
-                    <b>{d.step ? d.step.title : d.task.title}</b>
-                    <span className="small muted">{d.step ? d.task.title : (d.task.waiting_on ? `${d.task.waiting_on} 기다리는 중` : d.task.next_action)}</span>
-                  </span>
-                  <span className={d.overdue ? 'due-label hot' : 'due-label'}>{dueLabel(d.date, today).replace(' 마감', '')}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {due.length > DUE_SHOWN && <button className="link small" onClick={() => setAllDue(!allDue)}>{allDue ? '접기' : `${due.length - DUE_SHOWN}개 더 보기`}</button>}
-      </section>
-
-      <TodayCard tasks={tasks} reminders={reminders} items={todayItems} today={today} settings={settings} reload={reload} onOpen={onOpen} onOpenTimetable={() => onOpenScreen({ type: 'timetable' })} showDue={false} />
-
-      <button className="link more-link" onClick={() => onTab?.('balance')}>진행 중인 업무 {tasks.length}개 모두 보기 ›</button>
+        <div className="brief-cal">
+          <Calendar tasks={tasks} categories={categories} reminders={reminders} onOpen={onOpen} />
+        </div>
+      </div>
 
       {sheet && (
         <AddSheet onClose={() => setSheet(null)}>
