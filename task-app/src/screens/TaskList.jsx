@@ -13,7 +13,8 @@ import { isDayItem } from '../lib/today.js';
 export function AllTasks({ tasks, categories, categoryById, settings, links = [], reminders = [], todayItems = [], reload, onOpen }) {
   const today = todayKST();
   const [filter, setFilter] = useState('');
-  const [grouped, setGrouped] = useState(false);
+  const [grouped, setGroupedState] = useState(() => { try { return localStorage.getItem('task-keeper.list-grouped') !== '0'; } catch { return true; } });
+  const setGrouped = (v) => { setGroupedState(v); try { localStorage.setItem('task-keeper.list-grouped', v ? '1' : '0'); } catch { /* 괜찮음 */ } };
   const all = sortForBriefing(tasks, today, settings.neglect_days, settings.waiting_days);
   const rows = all.filter((r) => !filter || r.task.category_id === filter);
   const used = categories.filter((c) => tasks.some((t) => t.category_id === c.id));
@@ -29,12 +30,12 @@ export function AllTasks({ tasks, categories, categoryById, settings, links = []
       </div>
       {rows.length === 0 && <p className="empty">진행 중인 업무가 없어요. 브리핑의 + 버튼으로 등록해 보세요.</p>}
       {grouped
-        ? used.map((c) => ({ c, items: rows.filter((r) => r.task.category_id === c.id) })).filter((g) => g.items.length).map(({ c, items }) => (
+        ? <div className="groups">{used.map((c) => ({ c, items: rows.filter((r) => r.task.category_id === c.id) })).filter((g) => g.items.length).map(({ c, items }) => (
           <div key={c.id} className="group">
             <h2 style={{ '--c': c.color }} className="group-title">{c.name}</h2>
             <TaskList rows={items} {...listProps} />
           </div>
-        ))
+        ))}</div>
         : <TaskList rows={rows} {...listProps} />}
       {tasks.length > 0 && <BalancePanel tasks={tasks} categories={categories} settings={settings} links={links} today={today} />}
     </>
