@@ -121,6 +121,8 @@ export function normalizeSeating(d) {
     title: String(v.title ?? ''),
     roles: normalizeRoles(v.roles),
     cleaning: normalizeCleaning(v.cleaning),
+    stickers: Object.fromEntries(Object.entries(v.stickers && typeof v.stickers === 'object' ? v.stickers : {})
+      .filter(([k, x]) => /^(tl|tr|ml|mr|bl|br)$/.test(k) && typeof x === 'string' && x.startsWith('data:image/'))),
     chairs: (Array.isArray(v.chairs) ? v.chairs : [])
       .filter((x) => x && typeof x.name === 'string' && x.name && /^\d{4}-\d{2}-\d{2}$/.test(String(x.day)))
       .map((x) => ({ name: x.name, day: String(x.day) })),
@@ -132,20 +134,31 @@ export function toBackup(s) {
   return {
     rows: s.rows, cols: s.cols, fillFrontFirst: s.fillFront, useHistory: s.useHistory,
     studentInput: s.students, avoidInput: s.avoid, currentGrid: s.current, savedRecords: s.records, secretGrid: s.secret,
-    title: s.title, roles: s.roles, cleaning: s.cleaning, chairs: s.chairs,
+    title: s.title, roles: s.roles, cleaning: s.cleaning, chairs: s.chairs, stickers: s.stickers,
   };
 }
 
-// 🪑 의자 안 올린 기록 세기: { 이름: { total, day, days:[날짜…] } } (from 이후만, day = 그날 횟수)
+// 🪑 의자 안 올린 기록 세기 (하루에 한 번으로): { 이름: { total, day, days:[날짜…] } } (from 이후만, day = 그날 체크했으면 1)
 export function chairCounts(log, { day = '', from = '' } = {}) {
   const out = {};
+  const seen = new Set();
   for (const x of Array.isArray(log) ? log : []) {
     if (from && x.day < from) continue;
+    if (seen.has(`${x.name}|${x.day}`)) continue;
+    seen.add(`${x.name}|${x.day}`);
     const o = (out[x.name] ??= { total: 0, day: 0, days: [] });
     o.total += 1;
-    if (x.day === day) o.day += 1;
+    if (x.day === day) o.day = 1;
     o.days.push(x.day);
   }
   for (const o of Object.values(out)) o.days.sort().reverse();
   return out;
+}
+
+// 날짜마다 한 번만: 그날 표시가 있으면 지우고, 없으면 넣음
+export function toggleChair(log, name, day) {
+  const list = Array.isArray(log) ? log : [];
+  return list.some((x) => x.name === name && x.day === day)
+    ? list.filter((x) => !(x.name === name && x.day === day))
+    : [...list, { name, day }];
 }

@@ -1,6 +1,7 @@
 // 📅 마감 달력: 업무·단계 마감과 알림을 달력으로. 전체 / 분류 하나 / 업무 하나로 골라 보기.
 // 날짜를 누르면 그날 일정이 아래에, 업무 하나를 고르면 단계 일정표도 함께.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import * as api from '../lib/api.js';
 import { dueLabel, todayKST } from '../lib/date.js';
 import { addDays } from '../lib/date.js';
 import { calendarEvents, monthGrid, monthKey, shiftMonth, taskTimeline, weekDays } from '../lib/calendar.js';
@@ -13,7 +14,7 @@ const parseFilter = (v) => {
   return { kind: kind === 'c' ? 'category' : 'task', id };
 };
 
-export default function Calendar({ tasks, categories, reminders = [], onOpen, initialTaskId = '' }) {
+export default function Calendar({ tasks, categories, reminders = [], onOpen, initialTaskId = '', reload }) {
   const today = todayKST();
   const [ym, setYm] = useState(() => ({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) }));
   const [filterValue, setFilterValue] = useState(initialTaskId ? `t:${initialTaskId}` : 'all');
@@ -21,6 +22,12 @@ export default function Calendar({ tasks, categories, reminders = [], onOpen, in
   const [mode, setMode] = useState(() => { try { return localStorage.getItem('task-keeper.cal-mode') || 'month'; } catch { return 'month'; } });
   const pickMode = (m) => { setMode(m); try { localStorage.setItem('task-keeper.cal-mode', m); } catch { /* 괜찮음 */ } };
   const filter = parseFilter(filterValue);
+  const addRef = useRef(null);
+  // 날짜 누르기: 고르기 → 같은 날을 한 번 더 누르면 바로 업무 추가 칸으로
+  const pickDay = (d) => {
+    if (d === selected && reload) { addRef.current?.focus(); addRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    setSelected(d);
+  };
 
   const events = useMemo(() => calendarEvents(tasks, categories, filter, reminders, today), [tasks, categories, filterValue, reminders, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const weeks = monthGrid(ym.year, ym.month);
@@ -108,7 +115,7 @@ export default function Calendar({ tasks, categories, reminders = [], onOpen, in
               key={c.date}
               role="gridcell"
               className={`cal-cell${c.inMonth ? '' : ' out'}${c.date === today ? ' today' : ''}${c.date === selected ? ' sel' : ''} dow-${c.dow}`}
-              onClick={() => setSelected(c.date)}
+              onClick={() => pickDay(c.date)}
               aria-label={`${c.date} 일정 ${list.length}개`}
             >
               <span className="cal-num">{Number(c.date.slice(8))}</span>
@@ -138,6 +145,7 @@ export default function Calendar({ tasks, categories, reminders = [], onOpen, in
             {dayList.map((e) => <EventRow key={e.key} e={e} onOpen={onOpen} />)}
           </ul>
         )}
+        {reload && <DayAdd day={selected} categories={categories} filter={filter} reload={reload} inputRef={addRef} />}
       </div>
       )}
 
@@ -173,5 +181,36 @@ function EventRow({ e, onOpen }) {
       </button>
       {e.overdue && <span className="badge danger">지남</span>}
     </li>
+  );
+}
+
+// 고른 날짜를 마감으로 새 업무 추가 (분류로 보는 중이면 그 분류가 기본)
+function DayAdd({ day, categories, filter, reload, inputRef }) {
+  const [title, setTitle] = useState('');
+  const [cat, setCat] = useState('');
+  const [busy, setBusy] = useState(false);
+  const catId = cat || (filter.kind === 'category' ? filter.id : categories[0]?.id);
+  async function submit(e) {
+    e.preventDefault();
+    if (!title.trim() || !catId) return;
+    setBusy(true);
+    try {
+      await api.createTask({ title, categoryId: catId, dueDate: day });
+      setTitle('');
+      await reload();
+    } catch (err) {
+      alert(`등록하지 못했어요: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="day-add" onSubmit={submit}>
+      <input ref={inputRef} className="grow" placeholder={`＋ ${Number(day.slice(5, 7))}/${Number(day.slice(8))} 마감 업무 추가`} value={title} onChange={(e) => setTitle(e.target.value)} />
+      <select value={catId ?? ''} onChange={(e) => setCat(e.target.value)} aria-label="분류">
+        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+      <button className="primary" disabled={busy || !title.trim()}>추가</button>
+    </form>
   );
 }

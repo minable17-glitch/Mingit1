@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrangeSeats, chairCounts, normalizeSeating, parseAvoid, parseNames, seatHistory, swapSeats, toBackup, toSheetText } from './seating.js';
+import { arrangeSeats, chairCounts, toggleChair, normalizeSeating, parseAvoid, parseNames, seatHistory, swapSeats, toBackup, toSheetText } from './seating.js';
 
 // 매번 같은 결과가 나오는 가짜 난수
 const seeded = (seed = 1) => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -66,10 +66,19 @@ test('예전 프로그램 백업(JSON) 읽기·내보내기', () => {
 test('의자 안 올린 기록: 누적·그날·기간', () => {
   const log = [{ name: '가', day: '2026-12-01' }, { name: '가', day: '2026-12-04' }, { name: '가', day: '2026-12-04' }, { name: '나', day: '2026-11-20' }];
   const all = chairCounts(log, { day: '2026-12-04' });
-  assert.equal(all['가'].total, 3);
-  assert.equal(all['가'].day, 2);
-  assert.deepEqual(all['가'].days, ['2026-12-04', '2026-12-04', '2026-12-01']);
+  assert.equal(all['가'].total, 2); // 같은 날 두 번은 한 번
+  assert.equal(all['가'].day, 1);
+  assert.deepEqual(all['가'].days, ['2026-12-04', '2026-12-01']);
   const month = chairCounts(log, { from: '2026-12-01' });
   assert.equal(month['나'], undefined);
   assert.deepEqual(normalizeSeating({ chairs: [{ name: '가', day: '2026-12-04' }, { name: '', day: 'x' }] }).chairs, [{ name: '가', day: '2026-12-04' }]);
+});
+
+test('의자 체크는 날짜마다 켜고 끄기, 그림 붙이기는 다시 열어도 남음', () => {
+  let log = toggleChair([], '가', '2026-12-04');
+  log = toggleChair(log, '가', '2026-12-05');
+  assert.equal(log.length, 2);
+  assert.deepEqual(toggleChair(log, '가', '2026-12-04'), [{ name: '가', day: '2026-12-05' }]);
+  const s = normalizeSeating({ stickers: { tl: 'data:image/png;base64,AA', zz: 'data:image/png;base64,AA', tr: 'http://x' } });
+  assert.deepEqual(s.stickers, { tl: 'data:image/png;base64,AA' });
 });

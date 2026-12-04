@@ -50,7 +50,7 @@ export default function Balance({ tasks, categories, categoryById, settings, lin
       {view === 'list' ? (
         <AllTasks tasks={tasks} categories={categories} categoryById={categoryById} settings={settings} links={links} reminders={reminders} todayItems={todayItems} reload={reload} onOpen={onOpen} />
       ) : view === 'cal' ? (
-        <Calendar tasks={tasks} categories={categories} reminders={reminders} onOpen={onOpen} />
+        <Calendar tasks={tasks} categories={categories} reminders={reminders} onOpen={onOpen} reload={reload} />
       ) : view === 'map' ? (
         <MindMap tasks={tasks} categories={categories} links={links} thoughts={thoughts} settings={settings} reload={reload} onOpen={onOpen} />
       ) : (

@@ -114,7 +114,7 @@ export default function Briefing({
           <button className="link more-link" onClick={() => onTab?.('balance')}>진행 중인 업무 {tasks.length}개 모두 보기 ›</button>
         </div>
         <div className="brief-cal">
-          <Calendar tasks={tasks} categories={categories} reminders={reminders} onOpen={onOpen} />
+          <Calendar tasks={tasks} categories={categories} reminders={reminders} onOpen={onOpen} reload={reload} />
         </div>
       </div>
 
