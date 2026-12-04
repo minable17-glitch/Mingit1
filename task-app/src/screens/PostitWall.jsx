@@ -1,5 +1,6 @@
 // 포스트잇 벽: 분류마다 한 판, 업무 하나 = 포스트잇 한 장(색 = 분류).
 // 포스트잇을 누르면 그 업무가 열리고, 끌어다 다른 분류 판에 놓으면 분류가 바뀜(컴퓨터).
+// 포스트잇마다 ✎ 로 메모를 바로 남기고(업무 화면의 메모와 같음), 판마다 ＋ 로 새 업무 포스트잇을 붙임.
 import { useState } from 'react';
 import * as api from '../lib/api.js';
 import { sortForBriefing } from '../lib/briefing.js';
@@ -9,6 +10,8 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
   const today = todayKST();
   const [over, setOver] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [memoFor, setMemoFor] = useState(null); // 메모 쓰는 중인 업무 id
+  const [adding, setAdding] = useState(null); // 새 포스트잇 붙이는 중인 분류 id
   const rows = sortForBriefing(tasks, today, settings.neglect_days, settings.waiting_days);
   const boards = categories
     .map((c) => ({ c, items: rows.filter((r) => r.task.category_id === c.id) }))
@@ -26,6 +29,17 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
     try { await api.updateTask(task, { category_id: cat.id }); await reload(); } catch (err) { alert(`옮기지 못했어요: ${err.message}`); } finally { setBusy(false); }
   }
 
+  async function saveMemo(task, text) {
+    if (!text.trim()) return setMemoFor(null);
+    setBusy(true);
+    try { await api.addNote(task, text); setMemoFor(null); await reload(); } catch (err) { alert(`메모를 남기지 못했어요: ${err.message}`); } finally { setBusy(false); }
+  }
+  async function addTask(cat, title) {
+    if (!title.trim()) return setAdding(null);
+    setBusy(true);
+    try { await api.createTask({ title, categoryId: cat.id }); setAdding(null); await reload(); } catch (err) { alert(`붙이지 못했어요: ${err.message}`); } finally { setBusy(false); }
+  }
+
   return (
     <div className={`wall${busy ? ' busy' : ''}`}>
       {boards.map(({ c, items }) => (
@@ -38,13 +52,18 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
           onDrop={(e) => drop(e, c)}
         >
           <h2 className="wall-title"><span className="wall-dot" />{c.name} <span className="muted small">{items.length}</span></h2>
-          {items.length === 0 ? <p className="small muted wall-empty">여기로 끌어다 놓으면 이 분류로 옮겨져요</p> : (
+          {items.length === 0 && adding !== c.id && <p className="small muted wall-empty">여기로 끌어다 놓으면 이 분류로 옮겨져요</p>}
+          {(items.length > 0 || adding === c.id) && (
             <div className="wall-notes">
               {items.map(({ task: t, info }, i) => {
                 const steps = t.steps ?? [];
                 const done = steps.filter((s) => s.done).length;
                 const open = steps.filter((s) => !s.done).sort((a, b) => a.position - b.position).slice(0, 3);
+                if (memoFor === t.id) {
+                  return <MemoNote key={t.id} task={t} tilt={i % 4} onSave={(text) => saveMemo(t, text)} onCancel={() => setMemoFor(null)} />;
+                }
                 return (
+                  <div key={t.id} className="postit-wrap">
                   <button
                     key={t.id}
                     type="button"
@@ -58,6 +77,7 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
                     {t.waiting_on
                       ? <span className="postit-next">⏳ {t.waiting_on} 기다리는 중</span>
                       : t.next_action && <span className="postit-next">→ {t.next_action}</span>}
+                    {t.latest_note && <span className="postit-memo">✎ {t.latest_note}</span>}
                     {open.length > 0 && (
                       <ul className="postit-steps">
                         {open.map((s) => <li key={s.id}>☐ {s.title}</li>)}
@@ -70,13 +90,40 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
                       {steps.length > 0 && <span>{done}/{steps.length}</span>}
                     </span>
                   </button>
+                  <button type="button" className="postit-pen" onClick={() => setMemoFor(t.id)} aria-label={`${t.title}에 메모 남기기`} title="메모 남기기">✎</button>
+                  </div>
                 );
               })}
+              {adding === c.id && <MemoNote tilt={1} placeholder="새 업무 이름" button="붙이기" onSave={(text) => addTask(c, text)} onCancel={() => setAdding(null)} />}
             </div>
           )}
+          {c.id && adding !== c.id && <button type="button" className="link small wall-add" onClick={() => setAdding(c.id)}>＋ 포스트잇 붙이기</button>}
         </section>
       ))}
-      <p className="small muted wall-hint">포스트잇을 누르면 업무가 열려요. 컴퓨터에서는 끌어다 다른 분류 판에 놓으면 분류가 바뀌어요.</p>
+      <p className="small muted wall-hint">포스트잇을 누르면 업무가 열려요. ✎ 로 메모를 바로 남길 수 있어요. 컴퓨터에서는 끌어다 다른 분류 판에 놓으면 분류가 바뀌어요.</p>
     </div>
+  );
+}
+
+// 포스트잇 위에서 바로 쓰기 (Enter 저장 · Shift+Enter 줄바꿈 · Esc 취소)
+function MemoNote({ task, tilt, onSave, onCancel, placeholder = '메모 (어디까지 했고, 다음엔 뭐부터?)', button = '남기기' }) {
+  const [text, setText] = useState('');
+  return (
+    <form className={`postit postit-edit tilt-${tilt}`} onSubmit={(e) => { e.preventDefault(); onSave(text); }}>
+      {task && <b className="postit-title">{task.title}</b>}
+      <textarea
+        autoFocus rows={4} value={text} placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSave(text); }
+        }}
+      />
+      <span className="postit-foot">
+        <button type="button" className="link small" onClick={onCancel}>취소</button>
+        <span className="grow" />
+        <button className="small primary" disabled={!text.trim()}>{button}</button>
+      </span>
+    </form>
   );
 }
