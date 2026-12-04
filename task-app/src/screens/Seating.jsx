@@ -10,12 +10,12 @@ import * as api from '../lib/api.js';
 import { CleaningView, RolesView, SeatSheetView } from './ClassDuty.jsx';
 import { autoRotate } from '../lib/classDuty.js';
 import { todayKST } from '../lib/date.js';
-import { arrangeSeats, normalizeSeating, parseAvoid, parseNames, seatHistory, seatKey, swapSeats, toBackup, toSheetText } from '../lib/seating.js';
+import { arrangeSeats, chairCounts, normalizeSeating, parseAvoid, parseNames, seatHistory, seatKey, swapSeats, toBackup, toSheetText } from '../lib/seating.js';
 
-const VIEWS = [['make', '🔄 배치'], ['sheet', '📄 자리배치표'], ['roles', '🙋 1인 1역'], ['clean', '🧹 청소 당번'], ['history', '📊 학생별 기록'], ['saved', '🔖 저장된 기록']];
+const VIEWS = [['make', '🔄 배치'], ['chairs', '🪑 의자 체크'], ['sheet', '📄 자리배치표'], ['roles', '🙋 1인 1역'], ['clean', '🧹 청소 당번'], ['history', '📊 학생별 기록'], ['saved', '🔖 저장된 기록']];
 const nowLabel = () => new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export default function Seating({ students: roster = [] }) {
+export default function Seating({ students: roster = [], day = todayKST() }) {
   const [s, setS] = useState(null); // null = 불러오는 중, false = 표 준비 전
   // 마지막으로 연 칸(배치·자리배치표·1인 1역·청소 당번 …)을 이 기기에 기억
   const [view, setViewState] = useState(() => { try { return localStorage.getItem('task-keeper.seat-view') || 'make'; } catch { return 'make'; } });
@@ -201,6 +201,7 @@ export default function Seating({ students: roster = [] }) {
         </div>
       )}
 
+      {view === 'chairs' && <ChairsView s={s} update={update} day={day} say={say} toMake={() => setView('make')} />}
       {view === 'history' && <HistoryView history={history} rows={s.rows} cols={s.cols} />}
       {view === 'saved' && <SavedView records={s.records} update={update} copySheet={copySheet} reuse={(g) => { update({ current: g.map((row) => [...row]), rows: g.length, cols: g[0]?.length ?? s.cols }); setView('make'); say('이 배치를 현재 배치로 가져왔어요.'); }} />}
     </div>
@@ -233,7 +234,7 @@ function NumField({ label, value, onChange }) {
 }
 
 // 교실 모양: 왼쪽 복도, 오른쪽 창문, 아래 칠판·교탁. heat 가 있으면 앉은 횟수로 칠함
-function Desks({ grid, onSeat, swapFrom, heat }) {
+function Desks({ grid, onSeat, swapFrom, heat, marks }) {
   if (!grid) return <p className="empty">아직 배치가 없어요. ‘자리 배치하기’를 눌러 보세요.</p>;
   const cols = grid[0]?.length ?? 1;
   return (
@@ -244,11 +245,13 @@ function Desks({ grid, onSeat, swapFrom, heat }) {
           {grid.map((row, r) => row.map((name, c) => {
             const n = heat ? (heat[seatKey(r, c)] ?? 0) : 0;
             const picked = swapFrom && swapFrom.r === r && swapFrom.c === c;
-            const cls = heat ? (n ? 'desk heat' : 'desk off') : picked ? 'desk picked' : name ? 'desk' : 'desk empty';
+            const m = marks && name ? marks[name] : null;
+            const cls = heat ? (n ? 'desk heat' : 'desk off') : picked ? 'desk picked' : !name ? 'desk empty' : m?.day ? 'desk chair-today' : 'desk';
             return (
-              <button key={`${r}-${c}`} type="button" className={cls} onClick={onSeat ? () => onSeat(r, c) : undefined} disabled={!onSeat} aria-label={`${seatKey(r, c)} ${name || '빈 자리'}`}>
+              <button key={`${r}-${c}`} type="button" className={cls} onClick={onSeat && (!marks || name) ? () => onSeat(r, c) : undefined} disabled={!onSeat || (marks && !name)} aria-label={`${seatKey(r, c)} ${name || '빈 자리'}`}>
                 <span className="desk-pos">{c + 1}열 {r + 1}행</span>
                 <b>{heat ? (n ? `${n}번` : '') : (name || '빈 자리')}</b>
+                {m && <span className="chair-badge" aria-label={`누적 ${m.total}번`}>{m.total}{m.day ? <small> 오늘 {m.day}</small> : null}</span>}
               </button>
             );
           }))}
@@ -256,6 +259,84 @@ function Desks({ grid, onSeat, swapFrom, heat }) {
         <span className="room-side window">운동장 창문</span>
       </div>
       <div className="room-board">칠판 / 교탁</div>
+    </div>
+  );
+}
+
+// 🪑 의자 안 올린 학생: 현재 자리 배치에서 누르면 그 날짜로 한 번씩 쌓임
+const CHAIR_RANGE = [['week', '이번 주'], ['month', '이번 달'], ['all', '전체']];
+function ChairsView({ s, update, day, say, toMake }) {
+  const [range, setRangeState] = useState(() => { try { return localStorage.getItem('task-keeper.chair-range') || 'month'; } catch { return 'month'; } });
+  const setRange = (r) => { setRangeState(r); try { localStorage.setItem('task-keeper.chair-range', r); } catch { /* 괜찮음 */ } };
+  const dow = (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7; // 월=0
+  const monday = new Date(Date.parse(`${day}T00:00:00Z`) - dow * 864e5).toISOString().slice(0, 10);
+  const from = range === 'week' ? monday : range === 'month' ? `${day.slice(0, 7)}-01` : '';
+  const counts = chairCounts(s.chairs, { day, from });
+  const todayAll = chairCounts(s.chairs, { day, from: day });
+  const marks = Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { total: v.total, day: v.day }]));
+  const ranked = Object.entries(counts).sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0], 'ko'));
+  const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+  const label = `${md(day)}`;
+
+  function mark(r, c) {
+    const name = s.current?.[r]?.[c];
+    if (!name) return;
+    update({ chairs: [...s.chairs, { name, day }] });
+    say(`${name} 의자 안 올림 +1 (${CHAIR_RANGE.find((x) => x[0] === range)[1]} ${(counts[name]?.total ?? 0) + 1}번)`);
+  }
+  function minusOne(name) {
+    const i = s.chairs.findLastIndex((x) => x.name === name && (!from || x.day >= from));
+    if (i < 0) return;
+    update({ chairs: s.chairs.filter((_, k) => k !== i) });
+  }
+  async function copy() {
+    const text = `의자 안 올린 학생 (${CHAIR_RANGE.find((x) => x[0] === range)[1]})\n` + ranked.map(([n, v]) => `${n} ${v.total}번 (${v.days.map(md).join(', ')})`).join('\n');
+    try { await navigator.clipboard.writeText(text); say('복사했어요.'); } catch { window.prompt('아래 내용을 복사하세요', text); }
+  }
+
+  if (!s.current) {
+    return (
+      <div className="block">
+        <p className="empty">현재 자리 배치가 없어요. 먼저 자리를 배치하면, 그 자리표를 눌러 표시할 수 있어요.</p>
+        <button className="primary" onClick={toMake}>🔄 자리 배치하러 가기</button>
+      </div>
+    );
+  }
+  return (
+    <div className="seat-layout chairs">
+      <div className="block seat-board">
+        <div className="seat-bar">
+          <span className="small grow"><b>{label}</b> 의자 안 올린 학생을 누르세요 — 누를 때마다 1번씩 쌓여요.</span>
+          <button className="small" disabled={!s.chairs.length} onClick={() => { const last = s.chairs.at(-1); update({ chairs: s.chairs.slice(0, -1) }); say(`${last.name} ${md(last.day)} 표시를 되돌렸어요.`); }}>↩ 되돌리기</button>
+        </div>
+        <Desks grid={s.current} onSeat={mark} marks={marks} />
+        <p className="small muted">숫자 = {CHAIR_RANGE.find((x) => x[0] === range)[1]} 누적, 빨간 칸 = 이날 표시함 · 날짜는 학급 위쪽 날짜를 따라요.</p>
+      </div>
+      <div className="block chair-rank">
+        <div className="row">
+          <h2 className="grow">누적 <span className="muted small">{Object.keys(todayAll).length ? `이날 ${Object.keys(todayAll).length}명` : ''}</span></h2>
+          <span className="seg mini" role="tablist">
+            {CHAIR_RANGE.map(([k, l]) => <button key={k} role="tab" aria-selected={range === k} className={range === k ? 'on' : ''} onClick={() => setRange(k)}>{l}</button>)}
+          </span>
+        </div>
+        {ranked.length === 0 ? <p className="small muted">아직 표시한 학생이 없어요.</p> : (
+          <ol className="chair-list">
+            {ranked.map(([n, v]) => (
+              <li key={n}>
+                <b>{n}</b>
+                <span className="chair-n">{v.total}번</span>
+                <span className="small muted grow">{v.days.slice(0, 6).map(md).join(', ')}{v.days.length > 6 ? ' …' : ''}</span>
+                <button className="icon" onClick={() => minusOne(n)} aria-label={`${n} 한 번 빼기`} title="한 번 빼기">−</button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="row">
+          {ranked.length > 0 && <button className="small" onClick={copy}>📋 복사</button>}
+          <span className="grow" />
+          {s.chairs.length > 0 && <button className="link small muted" onClick={() => confirm(`의자 기록 ${s.chairs.length}개를 모두 지울까요? 되돌릴 수 없어요.`) && update({ chairs: [] })}>기록 모두 지우기</button>}
+        </div>
+      </div>
     </div>
   );
 }

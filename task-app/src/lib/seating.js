@@ -6,7 +6,7 @@ import { normalizeCleaning, normalizeRoles } from './classDuty.js';
 export const DEFAULT_SEATING = {
   rows: 5, cols: 5, fillFront: true, useHistory: false,
   students: '', avoid: '', current: null, secret: null, records: [],
-  title: '', roles: {}, cleaning: null, // 자리배치표 제목, 1인 1역, 청소 당번 (classDuty.js)
+  title: '', roles: {}, cleaning: null, chairs: [], // chairs: 의자 안 올린 기록 [{ name, day }] // 자리배치표 제목, 1인 1역, 청소 당번 (classDuty.js)
 };
 
 export const seatKey = (r, c) => `${c + 1}열 ${r + 1}행`;
@@ -121,6 +121,9 @@ export function normalizeSeating(d) {
     title: String(v.title ?? ''),
     roles: normalizeRoles(v.roles),
     cleaning: normalizeCleaning(v.cleaning),
+    chairs: (Array.isArray(v.chairs) ? v.chairs : [])
+      .filter((x) => x && typeof x.name === 'string' && x.name && /^\d{4}-\d{2}-\d{2}$/.test(String(x.day)))
+      .map((x) => ({ name: x.name, day: String(x.day) })),
   };
 }
 
@@ -129,6 +132,20 @@ export function toBackup(s) {
   return {
     rows: s.rows, cols: s.cols, fillFrontFirst: s.fillFront, useHistory: s.useHistory,
     studentInput: s.students, avoidInput: s.avoid, currentGrid: s.current, savedRecords: s.records, secretGrid: s.secret,
-    title: s.title, roles: s.roles, cleaning: s.cleaning,
+    title: s.title, roles: s.roles, cleaning: s.cleaning, chairs: s.chairs,
   };
+}
+
+// 🪑 의자 안 올린 기록 세기: { 이름: { total, day, days:[날짜…] } } (from 이후만, day = 그날 횟수)
+export function chairCounts(log, { day = '', from = '' } = {}) {
+  const out = {};
+  for (const x of Array.isArray(log) ? log : []) {
+    if (from && x.day < from) continue;
+    const o = (out[x.name] ??= { total: 0, day: 0, days: [] });
+    o.total += 1;
+    if (x.day === day) o.day += 1;
+    o.days.push(x.day);
+  }
+  for (const o of Object.values(out)) o.days.sort().reverse();
+  return out;
 }
