@@ -1,6 +1,7 @@
 // 도서관 3D 화면 — 읽기 탭 자리에 들어가는 화면(시험 기능, ?lab3d=1 로 켬)
 // 3D 장면 위에 기존 읽기 버튼들을 그대로 올려 둠. 타이머·소감 등 실제 기능은 App.jsx의 것을 그대로 부름.
 import React, { useEffect, useRef, useState } from "react";
+import { isDemo } from "../demo/demo.js";
 import { LibraryWorld, webglAvailable } from "./LibraryWorld.js";
 import { connectRoom } from "./realtime.js";
 import { Joystick, ViewPicker, loadView, saveView } from "./controls.jsx";
@@ -112,7 +113,7 @@ export default function Library3D({
   const readingCount = people.filter((p) => p.state === "read").length;
   const start = (fn) => { worldRef.current?.autoSeat(); fn?.(); };
   const pill = { background: "#ffffffd9", borderRadius: 18, padding: "4px 10px", fontSize: 11.5, color: C.greenDk, boxShadow: "0 2px 6px #0000000f" };
-  const netLabel = { connecting: "연결 중…", online: "함께 읽는 중", local: "연습 모드", offline: "실시간 연결 안 됨" }[net];
+  const netLabel = { connecting: "연결 중…", online: "함께 읽는 중", local: isDemo ? "체험판" : "연습 모드", offline: "실시간 연결 안 됨" }[net];
   const netDot = { connecting: "#EDA83A", online: "#57A365", local: "#7CC4D6", offline: "#c9a0a0" }[net];
 
   return (

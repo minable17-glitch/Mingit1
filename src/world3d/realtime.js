@@ -3,9 +3,10 @@
 // 걷는 모습은 각자 화면에서 그려서 메시지 수를 아낌.
 // 연결할 수 없을 때(또는 ?rtlocal=1)는 같은 브라우저의 다른 탭끼리만 연결되는 연습용 방식으로 대신함.
 import { supabase } from '../lib/supabaseClient';
+import { isDemo } from '../demo/demo.js';
 
 export function connectRoom({ classId, key, meta, onSync, onStatus, forceLocal = false }) {
-  if (forceLocal || !import.meta.env.VITE_SUPABASE_URL) return connectLocal({ classId, key, meta, onSync, onStatus });
+  if (forceLocal || isDemo || !import.meta.env.VITE_SUPABASE_URL) return connectLocal({ classId, key, meta, onSync, onStatus });
   let current = meta, ready = false, closed = false, channel = null, usePrivate = true, retryT = null, opening = false;
   const emit = () => {
     if (!channel) return;

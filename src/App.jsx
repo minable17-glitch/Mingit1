@@ -25,6 +25,7 @@ import { getSession, setSession, clearSession, getReadingProgress, setReadingPro
   getCheersSeenAt, setCheersSeenAt,
   getPendingReflection, setPendingReflection, clearPendingReflection } from "./lib/session";
 import { todayKST, addDaysToDateString, daysBetweenDateStrings } from "./lib/date";
+import { isDemo, demoSession } from "./demo/demo.js";
 
 // 나무 성장 6단계(0~5)의 기준 일수를 챌린지 기간에 비례해서 늘리거나 줄임
 // (기본값 30일 기준 1/4/10/18/26일 지점에서 자람)
@@ -860,6 +861,17 @@ export default function App() {
     const t1 = setTimeout(() => setEnter(true), 2600);
     return () => clearTimeout(t1);
   }, [screen]);
+
+  // 체험판: 고른 역할로 예시 반에 바로 들어감
+  const startDemo = (r) => {
+    const s = demoSession(r);
+    setSession(s);
+    setRole(r);
+    setClassInfo(s.classInfo);
+    setStudentInfo(s.studentInfo || null);
+    setScreen("main");
+    setTimeout(() => showToast(r === "teacher" ? "체험판 선생님 화면이에요. '반 관리'를 눌러 보세요 👩‍🏫" : "체험판이에요! 도서관에서 1분 읽고 기록해 보세요 📖"), 1200);
+  };
 
   const proceedFromSplash = async () => {
     const saved = getSession();
@@ -1828,7 +1840,26 @@ export default function App() {
         )}
 
         {/* 역할 선택 */}
-        {screen === "role" && (
+        {screen === "role" && isDemo && (
+          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center", padding: 28, gap: 14, textAlign: "center" }}>
+            <Tree stage={3} size={100} />
+            <div className="cs-jua" style={{ fontSize: 26, color: C.greenDk }}>새싹책방 체험하기</div>
+            <div style={{ fontSize: 13.5, color: C.inkSoft, lineHeight: 1.6, marginBottom: 6 }}>
+              예시 반 "새싹 체험반"에 들어가 볼 수 있어요.<br />마음껏 눌러 보세요. 기록은 저장되지 않아요 🌱</div>
+            <button onClick={() => startDemo("student")} className="cs-jua" style={{ width: "100%", maxWidth: 300,
+              padding: "18px 20px", borderRadius: 18, border: "none", fontSize: 17, color: "#fff", cursor: "pointer",
+              background: `linear-gradient(${C.green}, ${C.greenDk})`, boxShadow: "0 6px 16px #3f7e4e44" }}>🧒 학생으로 체험하기</button>
+            <button onClick={() => startDemo("teacher")} className="cs-jua" style={{ width: "100%", maxWidth: 300,
+              padding: "18px 20px", borderRadius: 18, border: `1.5px solid ${C.green}`, fontSize: 17, color: C.greenDk, cursor: "pointer",
+              background: "#fff" }}>👩‍🏫 선생님 화면 보기</button>
+            <div style={{ fontSize: 12, color: C.inkSoft, marginTop: 6, lineHeight: 1.6 }}>
+              체험판은 1분만 읽어도 기록할 수 있어요.<br />'랭킹' 탭 맨 아래 '체험 처음으로'를 누르면 여기로 돌아와요.</div>
+            <a href={import.meta.env.BASE_URL} onClick={() => { try { sessionStorage.clear(); } catch { /* 무시 */ } }}
+              style={{ color: C.inkSoft, fontSize: 12.5, marginTop: 4 }}>진짜 앱으로 가기 →</a>
+          </div>
+        )}
+        {screen === "role" && !isDemo && (
           <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column",
             alignItems: "center", justifyContent: "center", padding: 28, gap: 14 }}>
             <Tree stage={2} size={100} />
@@ -2516,9 +2547,15 @@ export default function App() {
                       borderRadius: 14, border: "1px dashed #cbb98a", background: "#fff", color: C.gold, fontSize: 13.5,
                       cursor: "pointer" }}>👩‍🏫 선생님용 · 반 관리 열기</button>
                   )}
+                  {isDemo ? (
+                    <button onClick={handleLogout} className="cs-jua" style={{ width: "100%", marginTop: 12, padding: 12,
+                      borderRadius: 14, border: `1.5px solid ${C.green}`, background: "#fff", color: C.greenDk, fontSize: 14.5,
+                      cursor: "pointer" }}>🔄 체험 처음으로 (학생 ↔ 선생님 바꾸기)</button>
+                  ) : (
                   <button onClick={handleLogout} style={{ width: "100%", marginTop: 10, padding: 10,
                     borderRadius: 14, border: "none", background: "transparent", color: C.inkSoft, fontSize: 12.5,
                     cursor: "pointer" }}>로그아웃</button>
+                  )}
                 </div>
               )}
             </div>

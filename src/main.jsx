@@ -1,3 +1,4 @@
+import './demo/demo.js' // 체험판(?demo)이면 다른 코드보다 먼저 준비해야 함
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
