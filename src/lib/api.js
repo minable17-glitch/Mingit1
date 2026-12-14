@@ -107,9 +107,11 @@ export async function setEquippedAccessories(types) {
   if (error) throw error;
 }
 
+// 돌려주는 값: 실제로 받은 악세서리 개수(supabase/bonus_uncapped.sql 적용 전에는 null)
 export async function addBonusReading(extraMinutes) {
-  const { error } = await supabase.rpc('add_bonus_reading', { p_extra_minutes: extraMinutes });
+  const { data, error } = await supabase.rpc('add_bonus_reading', { p_extra_minutes: extraMinutes });
   if (error) throw error;
+  return typeof data === 'number' ? data : null;
 }
 
 export async function resetTeacherPassword({ username, code, newPassword }) {
@@ -119,6 +121,22 @@ export async function resetTeacherPassword({ username, code, newPassword }) {
     p_new_password: newPassword,
   });
   if (error) throw error;
+}
+
+// 학생 자리는 한 번에 한 기기(로그인)에만 연결됨. 같은 닉네임으로 다른 기기에서 로그인하면 이 기기의 연결이 풀림.
+// true: 아직 이 기기에 연결됨 / false: 다른 기기로 넘어감(다시 로그인 필요) / null·throw: 판단 보류(로그인 정보 없음·인터넷 문제)
+export async function isStillLinked(studentId) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const uid = session?.user?.id;
+  if (!uid) return null;
+  const { data, error } = await supabase.from('students').select('id').eq('id', studentId).eq('auth_user_id', uid).maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
+// 다른 기기 로그인 등으로 본인 확인이 안 될 때 Supabase가 주는 영어 오류(row-level security)인지
+export function isLinkLostError(e) {
+  return e?.code === '42501' || /row-level security/i.test(e?.message || '');
 }
 
 export async function getAuthSession() {
@@ -223,10 +241,11 @@ export async function getClassProgress(classId) {
   return data[0];
 }
 
-export async function getMyLogs(studentId) {
+// withWater: 물 준 시각(watered_at)까지 함께 불러옴 — DB에 정원 물주기 SQL이 적용된 경우에만 true 로 부름
+export async function getMyLogs(studentId, withWater = false) {
   const { data, error } = await supabase
     .from('logs')
-    .select('id, log_date, minutes, pages, note, ocr_excerpt, book_id, books(title)')
+    .select(`id, log_date, minutes, overflow_minutes, pages, note, ocr_excerpt, book_id, books(title)${withWater ? ', watered_at' : ''}`)
     .eq('student_id', studentId)
     .order('log_date', { ascending: false });
   if (error) throw error;
@@ -279,11 +298,14 @@ export async function getCompletedBooks(studentId) {
   return data;
 }
 
-export async function submitLog({ studentId, bookId, minutes, note, ocrExcerpt = null, overflowMinutes = 0, pages = null }) {
+// deferWater: 물은 나중에 정원에서 줌(watered_at 을 비워서 저장). false 면 예전처럼 저장과 동시에 물을 준 것으로 처리
+export async function submitLog({ studentId, bookId, minutes, note, ocrExcerpt = null, overflowMinutes = 0, pages = null, deferWater = false }) {
   const today = todayKST();
+  const row = { student_id: studentId, book_id: bookId, log_date: today, minutes, note, ocr_excerpt: ocrExcerpt, overflow_minutes: overflowMinutes, pages };
+  if (deferWater) row.watered_at = null;
   const { data, error } = await supabase
     .from('logs')
-    .insert({ student_id: studentId, book_id: bookId, log_date: today, minutes, note, ocr_excerpt: ocrExcerpt, overflow_minutes: overflowMinutes, pages })
+    .insert(row)
     .select('id, log_date, minutes, note, ocr_excerpt, pages')
     .single();
   if (error) throw error;
@@ -308,11 +330,13 @@ export async function getClassLogsForTeacher(classId) {
   return data;
 }
 
+// is_teacher: 선생님 함께 읽기 자리(supabase/teacher_reader.sql 적용 전에는 칸이 없어서, 실패하면 그 칸 없이 다시 불러옴)
 export async function getClassRoster(classId) {
-  const { data, error } = await supabase
-    .from('students')
-    .select('id, nickname, total_days, communal_minutes, total_pages, equipped_accessories')
-    .eq('class_id', classId);
+  const cols = 'id, nickname, total_days, communal_minutes, total_pages, equipped_accessories, created_at';
+  // 새 칸(선생님 자리 is_teacher, 화단 소품 decor_placed)은 SQL 적용 전에 없을 수 있어서, 실패하면 하나씩 빼고 다시 불러옴
+  let { data, error } = await supabase.from('students').select(cols + ', is_teacher, decor_placed').eq('class_id', classId);
+  if (error) ({ data, error } = await supabase.from('students').select(cols + ', is_teacher').eq('class_id', classId));
+  if (error) ({ data, error } = await supabase.from('students').select(cols).eq('class_id', classId));
   if (error) throw error;
   return data;
 }
@@ -431,4 +455,66 @@ export async function getForestAlbums(classId) {
   const { data, error } = await supabase.rpc('get_forest_albums', { p_class_id: classId });
   if (error) throw error;
   return data || [];
+}
+
+// ── 정원 물주기 (supabase/garden_watering.sql 을 적용한 DB에서만 동작) ──
+
+// DB에 물주기 기능이 준비돼 있는지 확인. 준비 안 됐으면 예전 방식(저장하면 바로 자람)으로 동작함
+export async function probeWatering() {
+  const { error } = await supabase.from('logs').select('watered_at').limit(1);
+  return !error;
+}
+
+// 물 주기: logId 를 주면 그 기록의 물 1번, 비우면 남은 물 전부. 실제로 준 횟수를 돌려줌
+export async function waterTree(logId = null) {
+  const { data, error } = await supabase.rpc('water_tree', { p_log_id: logId });
+  if (error) throw error;
+  return Number(data) || 0;
+}
+
+// 학생별 읽은 날 수(개근 배지용). 물을 늦게 줘도 개근은 인정되도록 물주기와 별개로 셈
+export async function getClassReadDays(classId) {
+  const { data, error } = await supabase.rpc('get_class_read_days', { p_class_id: classId });
+  if (error) throw error;
+  const by = {};
+  for (const r of data || []) by[r.student_id] = r.days;
+  return by;
+}
+
+// 캐릭터 꾸미기(성별·머리·옷). supabase/avatar_dress.sql 적용 전에는 null(그 기기에만 저장)
+export async function getMyAvatar(studentId) {
+  const { data, error } = await supabase.from('students').select('avatar').eq('id', studentId).maybeSingle();
+  if (error) return null;
+  return data?.avatar || null;
+}
+export async function saveMyAvatar(dress) {
+  const { error } = await supabase.rpc('student_set_avatar', { p_avatar: dress });
+  if (error) throw error;
+}
+
+// 선생님 함께 읽기(supabase/teacher_reader.sql). 적용 전이면 null(기능 숨김)
+export async function getTeacherReads(classId) {
+  const { data, error } = await supabase.from('classes').select('teacher_reads').eq('id', classId).maybeSingle();
+  if (error) return null;
+  return !!data?.teacher_reads;
+}
+export async function setTeacherReads(classId, on) {
+  const { error } = await supabase.rpc('set_teacher_reads', { p_class_id: classId, p_on: on });
+  if (error) throw error;
+}
+export async function teacherReaderEnter(classId) {
+  const { data, error } = await supabase.rpc('teacher_reader_enter', { p_class_id: classId });
+  if (error) throw error;
+  return data?.[0] || null;
+}
+
+// 내 화단 꾸미기(supabase/garden_decor.sql). 적용 전이면 null(기능 숨김)
+export async function getMyDecor(studentId) {
+  const { data, error } = await supabase.from('students').select('decor_counts, decor_placed').eq('id', studentId).maybeSingle();
+  if (error || !data) return null;
+  return { counts: data.decor_counts || {}, placed: data.decor_placed || [null, null, null] };
+}
+export async function saveMyDecor(items) {
+  const { error } = await supabase.rpc('student_set_decor', { p_items: items });
+  if (error) throw error;
 }

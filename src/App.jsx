@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
 import forestBg from "./assets/forest-bg.jpg";
+// 3D 도서관(시험 기능): 켰을 때만 내려받음 — 평소 앱 용량에는 영향 없음
+const Library3D = React.lazy(() => import("./world3d/Library3D.jsx"));
+const Garden3D = React.lazy(() => import("./world3d/Garden3D.jsx"));
 import {
   createClass, studentLogin, logout as apiLogout,
   getClassById, updateClassSettings, getClassProgress,
@@ -13,9 +16,9 @@ import {
   changeTeacherPassword, deleteStudent, deleteClass, deleteLog, updateTodayLog, verifyStudentPin, changeStudentPin,
   getMyAccessories, setEquippedAccessories as apiSetEquippedAccessories, addBonusReading,
   pauseChallenge, resumeChallenge, startNewChallenge, getForestAlbums,
+  probeWatering, waterTree, getClassReadDays, getMyAvatar, saveMyAvatar, getTeacherReads, setTeacherReads, teacherReaderEnter, getMyDecor, saveMyDecor, isStillLinked, isLinkLostError,
 } from "./lib/api";
 
-const DAILY_CAP_MINUTES = 40; // 하루 인정 상한(개인+공동 합산)
 const MIN_NOTE_LENGTH = 10; // 느낀점 최소 글자 수
 import { getSession, setSession, clearSession, getReadingProgress, setReadingProgress, clearReadingProgress,
   getSavedTeacherUsername, setSavedTeacherUsername, clearSavedTeacherUsername,
@@ -118,6 +121,12 @@ async function preprocessImageForOcr(file) {
   }
 }
 
+// DB의 기록 한 줄을 화면에서 쓰는 모양으로 바꿈. watered: 물을 줬는지(정원 물주기를 안 쓰는 경우엔 항상 true)
+function mapLog(l) {
+  return { id: l.id, log_date: l.log_date, date: formatLogDate(l.log_date), book: l.books?.title || "", note: l.note, quote: l.ocr_excerpt,
+    minutes: l.minutes, extra: l.overflow_minutes || 0, pages: l.pages, watered: l.watered_at === undefined ? true : !!l.watered_at };
+}
+
 function formatDotDate(isoDate) {
   return isoDate ? isoDate.replaceAll("-", ".") : "";
 }
@@ -181,6 +190,9 @@ const ACCESSORY_CATALOG = {
   snowflake: { emoji: "❄️", name: "눈꽃" },
   blossom: { emoji: "🌸", name: "벚꽃" },
   ladybug: { emoji: "🐞", name: "무당벌레" },
+  clover: { emoji: "🍀", name: "클로버" },
+  acorn: { emoji: "🌰", name: "도토리" },
+  bird: { emoji: "🐤", name: "작은 새" },
 };
 const MAX_EQUIPPED_ACCESSORIES = 4;
 const ACCESSORY_SLOTS = [[-0.55, -0.15], [0.55, -0.15], [-0.35, 0.6], [0.35, 0.6]];
@@ -399,11 +411,28 @@ export default function App() {
   const [screen, setScreen] = useState("splash");
   const [enter, setEnter] = useState(false);
   const [tab, setTab] = useState("forest");
+  // 3D 도서관·정원: 모든 학생에게 기본으로 켜짐. 주소에 ?lab3d=0 을 붙여 들어오면 그 기기에서만 예전 2D 화면(기억됨), ?lab3d=1 이면 다시 3D
+  // (3D가 안 되는 기기는 화면을 열 때 자동으로 2D로 바뀜)
+  const [lab3d, setLab3d] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get("lab3d");
+      if (p === "1") localStorage.removeItem("saesak_lab3d");
+      if (p === "0") localStorage.setItem("saesak_lab3d", "0");
+      return localStorage.getItem("saesak_lab3d") !== "0";
+    } catch { return true; }
+  });
+  // 정원 물주기(시험 기능): DB에 물주기 SQL이 적용돼 있고 이 기기에서 3D를 켰을 때만 true. 아니면 예전처럼 저장하면 바로 자람
+  const [waterReady, setWaterReady] = useState(false);
+  const [gardenOrder, setGardenOrder] = useState([]);   // 정원 화분 순서(학생 id, 가입한 순서)
+  const waterReadyRef = useRef(false);
+  useEffect(() => { waterReadyRef.current = waterReady; }, [waterReady]);
 
   // ── 역할·학급·학생 세션 ──
   const [role, setRole] = useState(null); // 'teacher' | 'student'
   const [classInfo, setClassInfo] = useState(null); // { id, name, code, start_date, goal_pct }
-  const [studentInfo, setStudentInfo] = useState(null); // { id, nickname }
+  const [studentInfo, setStudentInfo] = useState(null); // { id, nickname } — 선생님 함께 읽기를 켜면 선생님 독서 자리도 여기 들어감
+  // 읽기·소감·물주기·꾸미기를 하는 사람: 학생, 또는 "선생님 함께 읽기"를 켠 선생님
+  const isReader = !!studentInfo?.id && (role === "student" || role === "teacher");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [teacherForm, setTeacherForm] = useState({ name: "", password: "", goalPct: 80 });
@@ -488,6 +517,9 @@ export default function App() {
   const [editBusy, setEditBusy] = useState(false);
   const [pin, setPin] = useState("");
   const [myLog, setMyLog] = useState([]);
+  // 목표 시간보다 더 읽은 시간(자유 읽기 + 보너스 더 읽기) — 누적과 오늘
+  const extraTotal = myLog.reduce((a, l) => a + (l.extra || 0), 0);
+  const extraToday = myLog.find((l) => l.log_date === todayKST())?.extra || 0;
   const [teacherLogs, setTeacherLogs] = useState([]);
   const [teacherRoster, setTeacherRoster] = useState([]);
   const [teacherCompletedCounts, setTeacherCompletedCounts] = useState({});
@@ -501,7 +533,10 @@ export default function App() {
   const progressKey = studentInfo?.id || classInfo?.id || null;
   // 새 챌린지를 시작하면 그날부터의 기록만 지금 나무에 반영됨 (그 전 기록은 지난 숲 앨범으로 넘어감)
   const roundStart = albums[0]?.next_start_date || null;
-  const myDays = roundStart ? myLog.filter((l) => l.log_date >= roundStart).length : myLog.length;
+  const myDays = myLog.filter((l) => l.watered !== false && (!roundStart || l.log_date >= roundStart)).length;
+  // 아직 안 준 물: 지금 챌린지 기간의 기록 중 물을 안 준 것(오래된 것부터 줌)
+  const unwatered = waterReady ? myLog.filter((l) => l.watered === false && (!classInfo?.start_date || l.log_date >= classInfo.start_date)) : [];
+  const waterLeft = unwatered.length;
   const myStage = stageFromDays(myDays, challengeDays);
   const timerRef = useRef(null);
   const pageVisibleRef = useRef(true);
@@ -517,7 +552,7 @@ export default function App() {
   useEffect(() => {
     if (screen !== "main" || !classInfo?.id) return;
     refreshClassProgress(classInfo.id);
-    if (role === "student" && studentInfo?.id) {
+    if (isReader) {
       getTodayLog(studentInfo.id).then((l) => {
         setDoneToday(!!l);
         if (l) {
@@ -535,16 +570,18 @@ export default function App() {
         }
       }).catch(() => {});
       getMyLogs(studentInfo.id).then((logs) => {
-        setMyLog(logs.map((l) => ({ id: l.id, log_date: l.log_date, date: formatLogDate(l.log_date), book: l.books?.title || "", note: l.note, quote: l.ocr_excerpt, minutes: l.minutes, pages: l.pages })));
+        if (!waterReadyRef.current) setMyLog(logs.map(mapLog));
       }).catch(() => {});
       getCurrentBook(studentInfo.id).then((b) => { setCurrentBook(b); setMyBook(b?.title ?? null); }).catch(() => {});
       getCompletedBooks(studentInfo.id).then(setMyCompletedBooks).catch(() => {});
       getMyAccessories(studentInfo.id).then(({ counts, equipped }) => {
         setAccessoryCounts(counts); setEquippedAccessories(equipped);
       }).catch(() => {});
-    } else if (role === "teacher" && classInfo?.id) {
+    }
+    if (role === "teacher" && classInfo?.id) {
       getClassLogsForTeacher(classInfo.id).then(setTeacherLogs).catch(() => {});
       getClassRoster(classInfo.id).then((roster) => {
+        roster = roster.filter((st) => !st.is_teacher);   // 반 관리 학생 목록에는 선생님 자리를 넣지 않음
         setTeacherRoster(roster);
         const ids = roster.map((s) => s.id);
         getClassCompletedBookCounts(ids).then(setTeacherCompletedCounts).catch(() => {});
@@ -552,6 +589,98 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, role, classInfo?.id, studentInfo?.id]);
+
+  // 캐릭터 꾸미기(성별·머리·옷): 기기에 먼저 저장하고, 서버(supabase/avatar_dress.sql 적용 시)에도 저장해 다른 기기에서도 같은 모습
+  const [myDress, setMyDress] = useState(null);
+  const [dressReady, setDressReady] = useState(false);   // 서버 확인까지 끝났는지(처음 꾸미기 창을 띄울지 정할 때 씀)
+  const dressKeyLS = studentInfo?.id ? `saesak_dress_${studentInfo.id}` : null;
+  useEffect(() => {
+    if (screen !== "main" || !isReader) { setMyDress(null); setDressReady(false); return; }
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(`saesak_dress_${studentInfo.id}`) || "null"); } catch { /* 무시 */ }
+    setMyDress(local); setDressReady(false);
+    let alive = true;
+    getMyAvatar(studentInfo.id).then((d) => {
+      if (!alive) return;
+      if (d) { setMyDress(d); try { localStorage.setItem(`saesak_dress_${studentInfo.id}`, JSON.stringify(d)); } catch { /* 무시 */ } }
+      else if (local) saveMyAvatar(local).catch(() => {});     // 기기에만 있던 것을 서버에도 올림
+      setDressReady(true);
+    }).catch(() => { if (alive) setDressReady(true); });
+    return () => { alive = false; };
+  }, [screen, role, studentInfo?.id]);
+  // 내 화단 꾸미기(supabase/garden_decor.sql): 가진 소품 개수와 화분 둘레 3자리
+  const [myDecor, setMyDecor] = useState(null);
+  useEffect(() => {
+    if (screen !== "main" || !isReader) { setMyDecor(null); return; }
+    let alive = true;
+    const load = () => getMyDecor(studentInfo.id).then((d) => { if (alive) setMyDecor(d); }).catch(() => {});
+    load(); const t = setInterval(load, 60000);   // 읽고 나서 받은 소품이 보이도록 가끔 다시 불러옴
+    return () => { alive = false; clearInterval(t); };
+  }, [screen, isReader, studentInfo?.id, doneToday]);
+  const saveDecor = async (items) => {
+    await saveMyDecor(items);
+    setMyDecor((d) => ({ ...(d || { counts: {} }), placed: items }));
+  };
+  const saveDress = async (d) => {
+    setMyDress(d);
+    try { if (dressKeyLS) localStorage.setItem(dressKeyLS, JSON.stringify(d)); } catch { /* 무시 */ }
+    try { await saveMyAvatar(d); return true; } catch { return false; }   // 서버 저장 실패(SQL 적용 전 등)여도 이 기기에는 저장됨
+  };
+
+  // 선생님 함께 읽기(반 관리에서 켜고 끔, supabase/teacher_reader.sql): 켜져 있으면 선생님 독서 자리를 studentInfo 로 써서 학생과 똑같이 읽음
+  const [teacherReads, setTeacherReadsFlag] = useState(null);   // null: 기능 없음(SQL 적용 전)·확인 중
+  const [teacherReadsBusy, setTeacherReadsBusy] = useState(false);
+  useEffect(() => {
+    if (screen !== "main" || !classInfo?.id) { setTeacherReadsFlag(null); return; }
+    let alive = true;
+    getTeacherReads(classInfo.id).then(async (on) => {
+      if (!alive) return;
+      setTeacherReadsFlag(on);
+      if (role !== "teacher") return;     // 학생은 선생님 나무를 보일지만 알면 됨
+      if (on) {
+        try { const r = await teacherReaderEnter(classInfo.id); if (alive && r) setStudentInfo({ id: r.id, nickname: r.nickname, isTeacher: true }); }
+        catch { /* 연결 실패 시 예전처럼 반 관리만 */ }
+      } else setStudentInfo(null);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [screen, role, classInfo?.id]);
+  const toggleTeacherReads = async (on) => {
+    if (!classInfo?.id || teacherReadsBusy) return;
+    setTeacherReadsBusy(true);
+    try {
+      await setTeacherReads(classInfo.id, on); setTeacherReadsFlag(on);
+      if (on) {
+        const r = await teacherReaderEnter(classInfo.id);
+        if (r) setStudentInfo({ id: r.id, nickname: r.nickname, isTeacher: true });
+        showToast("선생님도 함께 읽어요! 정원 가운데에 '선생님 나무'가 생겨요 🌱");
+      } else { setStudentInfo(null); showToast("선생님 함께 읽기를 껐어요. 기록은 그대로 남아 있어요."); }
+    } catch (e) { showToast(e?.message || "바꾸지 못했어요. 다시 시도해 주세요."); }
+    finally { setTeacherReadsBusy(false); }
+  };
+
+  // 2D 화면(3D가 안 되는 기기·?lab3d=0)에는 정원 물주기 버튼이 없음 → 3D에서 저장해 두고 아직 안 준 물이 있으면 자동으로 줘서 나무가 자라게 함
+  useEffect(() => {
+    if (screen !== "main" || lab3d || !isReader) return;
+    let alive = true;
+    probeWatering().then((ok) => (ok ? waterTree(null) : 0)).then((n) => {
+      if (!alive || !n) return;
+      getMyLogs(studentInfo.id).then((logs) => { if (alive) setMyLog(logs.map(mapLog)); }).catch(() => {});
+      if (classInfo?.id) refreshClassmates(classInfo.id, studentInfo.id);
+    }).catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, lab3d, role, studentInfo?.id]);
+
+  useEffect(() => {
+    if (screen !== "main" || !lab3d || !isReader) { setWaterReady(false); return; }
+    let alive = true;
+    probeWatering().then((ok) => {
+      if (!alive || !ok) return;
+      setWaterReady(true); waterReadyRef.current = true;
+      getMyLogs(studentInfo.id, true).then((logs) => { if (alive) setMyLog(logs.map(mapLog)); }).catch(() => {});
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [screen, lab3d, role, studentInfo?.id]);
 
   // 화면을 계속 켜둔 채로(또는 백그라운드에 있다가 다시 열었을 때) 자정을 넘기면
   // "오늘의 반 목표"·오늘 완료 여부·D-day가 그대로 멈춰있던 문제 — 날짜가 바뀐 걸
@@ -565,7 +694,7 @@ export default function App() {
       if (today === lastDateRef.current) return;
       lastDateRef.current = today;
       refreshClassProgress(classInfo.id);
-      if (role === "student" && studentInfo?.id) {
+      if (isReader) {
         getTodayLog(studentInfo.id).then((l) => setDoneToday(!!l)).catch(() => {});
       }
     };
@@ -590,7 +719,7 @@ export default function App() {
   useEffect(() => { classmatesRef.current = classmates; }, [classmates]);
 
   const checkNewCheers = async () => {
-    if (role !== "student" || !studentInfo?.id) return;
+    if (!isReader) return;
     try {
       const sinceIso = getCheersSeenAt(studentInfo.id);
       if (!sinceIso) {
@@ -610,7 +739,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (screen !== "main" || role !== "student" || !studentInfo?.id) return;
+    if (screen !== "main" || !isReader) return;
     checkNewCheers();
     const interval = setInterval(checkNewCheers, 30000);
     return () => clearInterval(interval);
@@ -618,22 +747,29 @@ export default function App() {
   }, [screen, role, studentInfo?.id]);
 
   const refreshClassmates = async (classId, myStudentId) => {
+    getTeacherReads(classId).then((v) => { if (v !== null) setTeacherReadsFlag(v); }).catch(() => {});   // 선생님이 켜고 끄면 학생 화면에도 반영
     try {
       const roster = await getClassRoster(classId);
       const allIds = roster.map((s) => s.id);
+      // 정원 화분 순서(가입 순서). 선생님 자리는 화분 대신 가운데 '선생님 나무' 자리에 따로 그림
+      setGardenOrder([...roster].filter((s) => !s.is_teacher).sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id))).map((s) => s.id));
       const others = roster.filter((s) => s.id !== myStudentId);
       const otherIds = others.map((s) => s.id);
-      const [books, sessions, completedCounts, cheerCounts] = await Promise.all([
+      const [books, sessions, completedCounts, cheerCounts, readDays] = await Promise.all([
         getClassCurrentBooks(otherIds),
         getClassReadingSessions(otherIds),
         getClassCompletedBookCounts(allIds),
         getClassCheersSentCounts(allIds),
+        // 읽은 날 수(개근 배지용): 물주기를 쓰는 경우에만. 실패하면 예전처럼 나무 일수를 씀
+        waterReady ? getClassReadDays(classId).catch(() => null) : Promise.resolve(null),
       ]);
       setClassmatesError("");
       setClassmates(
         others.map((s) => ({
           id: s.id,
           nick: s.nickname,
+          teacher: !!s.is_teacher,
+          deco: s.decor_placed || null,
           book: books[s.id] || "아직 책을 안 골랐어요",
           stage: stageFromDays(s.total_days, challengeDays),
           totalDays: s.total_days,
@@ -642,11 +778,12 @@ export default function App() {
           accessories: s.equipped_accessories || [],
         }))
       );
-      setBadgeStats(
-        roster.map((s) => ({
+      setBadgeStats(   // 랭킹·배지는 학생만(선생님 자리는 뺌)
+        roster.filter((s) => !s.is_teacher).map((s) => ({
           id: s.id,
           nick: s.nickname,
           totalDays: s.total_days,
+          attendDays: readDays?.[s.id] ?? s.total_days,
           communalMinutes: s.communal_minutes || 0,
           totalPages: s.total_pages || 0,
           completedBooks: completedCounts[s.id] || 0,
@@ -675,7 +812,7 @@ export default function App() {
     const t = setInterval(() => refreshClassmates(classInfo.id, studentInfo?.id), 12000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, tab, role, classInfo?.id, studentInfo?.id]);
+  }, [screen, tab, role, classInfo?.id, studentInfo?.id, waterReady]);
 
   useEffect(() => {
     if (tab !== "search") return;
@@ -703,11 +840,15 @@ export default function App() {
   }, [tab]);
 
   const chooseBook = async (b) => {
-    if (role === "student" && studentInfo?.id) {
+    if (isReader) {
       try {
         const book = await apiStartBook(studentInfo.id, { title: b.title, author: b.author, coverUrl: b.cover });
         setCurrentBook(book);
-      } catch (e) { showToast(e.message || "책 등록에 실패했어요."); return; }
+      } catch (e) {
+        if (isLinkLostError(e) && role === "student") { await relinkNeeded(); return; }
+        showToast(isLinkLostError(e) ? "책을 등록하지 못했어요. 앱을 새로고침해 주세요." : (e.message || "책 등록에 실패했어요."));
+        return;
+      }
     }
     setMyBook(b.title);
     showToast(`'${b.title}'을(를) 내 책으로 골랐어요 📖`);
@@ -898,8 +1039,29 @@ export default function App() {
     setScreen("role");
   };
 
+  // 같은 닉네임으로 다른 기기(학교 크롬북 등)에서 로그인하면 이 기기의 연결이 풀림 → 영어 오류 대신 다시 로그인 화면으로 안내
+  const relinkNeeded = async () => {
+    const code = classInfo?.code || "", nickname = studentInfo?.nickname || "";
+    await handleLogout();
+    setStudentJoinForm({ code, nickname, pin: "" });
+    setAuthError("다른 기기에서 같은 닉네임으로 로그인해서 이 기기 연결이 풀렸어요. PIN만 넣고 다시 참여하면 그대로 이어져요! (기록은 모두 남아 있어요)");
+    setScreen("student-join");
+  };
+  useEffect(() => {
+    if (screen !== "main" || role !== "student" || !studentInfo?.id) return;
+    let alive = true;
+    const check = () => {
+      if (document.visibilityState === "hidden") return;
+      isStillLinked(studentInfo.id).then((ok) => { if (alive && ok === false) relinkNeeded(); }).catch(() => { /* 인터넷 문제면 다음에 다시 확인 */ });
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => { alive = false; document.removeEventListener("visibilitychange", check); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, role, studentInfo?.id]);
+
   const syncReadingSession = (isReading) => {
-    if (role === "student" && studentInfo?.id) {
+    if (isReader) {
       setReadingSession(studentInfo.id, isReading).catch(() => {});
     }
   };
@@ -1009,20 +1171,20 @@ export default function App() {
   };
 
   const submitBonus = async (minutes) => {
-    if (role !== "student" || !studentInfo?.id) {
+    if (!isReader) {
       showToast("선생님 계정에서는 기록이 저장되지 않아요 (체험용)");
       return;
     }
     try {
-      await addBonusReading(minutes);
-      const earned = Math.floor(minutes / 10);
+      const got = await addBonusReading(minutes);
+      const earned = got ?? Math.floor(minutes / 10);     // 서버가 알려 준 실제 개수(예전 서버면 어림값)
       showToast(`우리 반 나무에 ${minutes}분 더 기여했어요! 🌱💧${earned > 0 ? ` (악세서리 ${earned}개 획득 🎁)` : ""}`);
       if (classInfo?.id) refreshClassProgress(classInfo.id);
       getMyAccessories(studentInfo.id).then(({ counts, equipped }) => {
         setAccessoryCounts(counts); setEquippedAccessories(equipped);
       }).catch(() => {});
-      getMyLogs(studentInfo.id).then((logs) => {
-        setMyLog(logs.map((l) => ({ id: l.id, log_date: l.log_date, date: formatLogDate(l.log_date), book: l.books?.title || "", note: l.note, quote: l.ocr_excerpt, minutes: l.minutes, pages: l.pages })));
+      getMyLogs(studentInfo.id, waterReady).then((logs) => {
+        setMyLog(logs.map(mapLog));
       }).catch(() => {});
     } catch (e) {
       showToast(e.message || "저장에 실패했어요.");
@@ -1049,8 +1211,32 @@ export default function App() {
     }
   };
 
+  // 잠깐 멈추기: 읽던 시간을 저장해 두고 타이머를 닫음 (나중에 이어서 읽기 가능)
+  const pauseReading = () => {
+    clearInterval(timerRef.current); setReading(false); syncReadingSession(false);
+    if (progressKey) setReadingProgress(progressKey, { mode: isBonusRead ? "bonus" : readMode, secs });
+    showToast(readMode === "target"
+      ? `잠깐 멈췄어요. 다음에 이어서 읽으면 남은 ${Math.ceil(secs / 60)}분부터 시작해요 ⏱️`
+      : `잠깐 멈췄어요. 다음에 이어서 읽으면 ${Math.floor(secs / 60)}분부터 이어서 시작해요 ⏱️`);
+  };
+
+  // 정원에서 물 주기: all 이 true 면 남은 물 전부, 아니면 가장 오래된 물 1번. 서버가 확인해 준 횟수만큼만 나무가 자람
+  const handleWater = async (all) => {
+    if (!waterReady || unwatered.length === 0) return 0;
+    const oldest = unwatered[unwatered.length - 1];
+    const ids = new Set(all ? unwatered.map((l) => l.id) : [oldest.id]);
+    const before = myStage;
+    const n = await waterTree(all ? null : oldest.id);
+    if (n > 0) {
+      setMyLog((list) => list.map((l) => (ids.has(l.id) ? { ...l, watered: true } : l)));
+      const after = stageFromDays(myDays + n, challengeDays);
+      showToast(after > before ? `물을 줬어요! 나무가 "${STAGE_NAME[after]}" 단계로 자랐어요 🎉` : `물을 ${n}번 줬어요! 나무가 쑥쑥 자라요 🌱💧`);
+    }
+    return n;
+  };
+
   const handleCompleteBook = async () => {
-    if (!currentBook?.id || role !== "student" || !studentInfo?.id) return;
+    if (!currentBook?.id || !isReader) return;
     try {
       await markBookCompleted(currentBook.id);
       const finishedTitle = currentBook.title;
@@ -1162,7 +1348,7 @@ export default function App() {
     const savedNote = note.trim();
     const savedQuote = quote.trim() || null;
     const savedPages = pageCount.trim() ? Math.max(0, parseInt(pageCount, 10) || 0) : null;
-    if (role !== "student" || !studentInfo?.id) {
+    if (!isReader) {
       // 선생님 계정은 체험용으로만 동작 (실제 저장 없음)
       setReflecting(false); setNote(""); setQuote(""); setPageCount(""); setDoneToday(true); setBloomPulse(true);
       setTab("forest");
@@ -1172,7 +1358,7 @@ export default function App() {
     }
     setSubmitBusy(true);
     try {
-      const overflowMinutes = Math.max(0, Math.min(sessionMinutes, DAILY_CAP_MINUTES) - dailyTargetMinutes);
+      const overflowMinutes = Math.max(0, sessionMinutes - dailyTargetMinutes);   // 하루 상한 없음(supabase/bonus_uncapped.sql)
       const saved = await submitLog({
         studentId: studentInfo.id,
         bookId: currentBook?.id ?? null,
@@ -1181,14 +1367,16 @@ export default function App() {
         ocrExcerpt: savedQuote,
         overflowMinutes,
         pages: savedPages,
+        deferWater: waterReady,
       });
       clearPendingReflection(studentInfo.id);
       setReflecting(false); setNote(""); setQuote(""); setPageCount("");
       setDoneToday(true); setBloomPulse(true);
-      setMyLog((l) => [{ id: saved.id, log_date: saved.log_date, date: "오늘", book: currentBook?.title || "", note: savedNote, quote: savedQuote, minutes: sessionMinutes, pages: savedPages }, ...l]);
+      setMyLog((l) => [{ id: saved.id, log_date: saved.log_date, date: "오늘", book: currentBook?.title || "", note: savedNote, quote: savedQuote, minutes: sessionMinutes, extra: overflowMinutes, pages: savedPages, watered: !waterReady }, ...l]);
       setTab("forest");
       const earnedAccessories = Math.floor(overflowMinutes / 10);
-      showToast(overflowMinutes > 0
+      if (waterReady) showToast(`기록을 저장했어요! 정원에서 나무에 물을 주세요 💧${earnedAccessories > 0 ? ` (악세서리 ${earnedAccessories}개 획득 🎁)` : ""}`);
+      else showToast(overflowMinutes > 0
         ? `물을 줬어요! 오늘 ${sessionMinutes}분 읽고 우리 반 나무에 ${overflowMinutes}분 더 기여했어요 🌱💧${earnedAccessories > 0 ? ` (악세서리 ${earnedAccessories}개 획득 🎁)` : ""}`
         : `물을 줬어요! 오늘 ${sessionMinutes}분 읽었어요 🌱`);
       setTimeout(() => setBloomPulse(false), 1400);
@@ -1199,11 +1387,11 @@ export default function App() {
         }).catch(() => {});
       }
     } catch (e) {
-      if (e.message?.includes("row-level security")) {
-        // 로그인 세션이 꼬여서 본인 확인이 안 되는 경우: 자동으로 로그아웃시켜서
-        // 다시 로그인하면 정상화되도록 함. 쓰던 내용은 임시저장돼 있어서 로그인하면 다시 보임.
-        showToast("로그인 정보가 꼬였어요. 다시 로그인해주세요! (쓰던 내용은 그대로 남아있어요)");
-        await handleLogout();
+      if (isLinkLostError(e)) {
+        // 로그인 연결이 풀려서 본인 확인이 안 되는 경우(다른 기기 로그인 등): 다시 로그인하면 정상화됨.
+        // 쓰던 내용은 임시저장돼 있어서 로그인하면 다시 보임.
+        showToast("다시 로그인해주세요! (쓰던 내용은 그대로 남아있어요)");
+        if (role === "student") await relinkNeeded(); else await handleLogout();
         return;
       }
       showToast(e.message?.includes("duplicate") ? "오늘은 이미 기록했어요." : (e.message || "저장에 실패했어요. 다시 시도해주세요."));
@@ -1513,16 +1701,17 @@ export default function App() {
     }
   };
 
-  const myNick = role === "student" && studentInfo ? studentInfo.nickname : "나";
-  const allTrees = role === "student"
-    ? [{ me: true, nick: myNick, book: myBook || "아직 책을 안 골랐어요", stage: myStage, totalDays: myDays, accessories: equippedAccessories }, ...classmates]
-    : classmates;
+  const myNick = isReader ? studentInfo.nickname : "나";
+  const shownClassmates = teacherReads ? classmates : classmates.filter((c) => !c.teacher);   // 선생님 함께 읽기를 끄면 선생님 나무는 숨김
+  const allTrees = isReader
+    ? [{ me: true, teacher: role === "teacher", id: studentInfo?.id, nick: myNick, book: myBook || "아직 책을 안 골랐어요", stage: myStage, totalDays: myDays, accessories: equippedAccessories, deco: myDecor?.placed || null }, ...shownClassmates]
+    : shownClassmates;
   const topDays = [...badgeStats]
     .sort((a, b) => b.totalDays - a.totalDays)
     .slice(0, 3)
     .map((s) => ({ nick: s.nick, days: s.totalDays }));
   const myRank = (() => {
-    if (role !== "student" || !studentInfo?.id || badgeStats.length === 0) return null;
+    if (!isReader || badgeStats.length === 0) return null;
     const sorted = [...badgeStats].sort((a, b) => b.totalDays - a.totalDays);
     const idx = sorted.findIndex((s) => s.id === studentInfo.id);
     return idx >= 0 ? { rank: idx + 1, total: sorted.length } : null;
@@ -1538,7 +1727,7 @@ export default function App() {
     return top && top[key] > 0 ? top : null;
   };
   const realBadges = [
-    { icon: "🐿️", title: "개근 다람쥐", holder: topByKey("totalDays"), detail: (s) => `누적 ${s.totalDays}일 참여` },
+    { icon: "🐿️", title: "개근 다람쥐", holder: topByKey("attendDays"), detail: (s) => `누적 ${s.attendDays}일 참여` },
     { icon: "☀️", title: "햇살 요정", holder: topByKey("cheersSent"), detail: (s) => `응원 ${s.cheersSent}번 보냄` },
     { icon: "💧", title: "물조리개 대장", holder: topByKey("communalMinutes"), detail: (s) => `우리 반 나무 +${s.communalMinutes}분` },
     { icon: "🍎", title: "열매 부자", holder: topByKey("completedBooks"), detail: (s) => `${s.completedBooks}권 완독` },
@@ -1889,6 +2078,32 @@ export default function App() {
                       학급원 정보 오류: {classmatesError}
                     </div>
                   )}
+                  {lab3d ? (
+                    /* 3D 정원일 때: 정원을 크게 보이도록 반 목표·우리 반 숲을 얇은 두 줄로 */
+                    <div style={{ padding: "0 14px 2px" }}>
+                      <div style={{ background: "#fff", borderRadius: 14, padding: "8px 12px 9px", border: `1px solid ${goalMet ? C.leafL : "#eee5d3"}` }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span className="cs-jua" style={{ fontSize: 13, color: C.greenDk, whiteSpace: "nowrap" }}>🎯 오늘 {joinedToday}/{TOTAL}명</span>
+                          <div style={{ flex: 1, position: "relative", height: 8, background: "#eef2e8", borderRadius: 5 }}>
+                            <div style={{ width: `${todayRate}%`, height: "100%", borderRadius: 5, transition: "width .5s ease",
+                              background: goalMet ? `linear-gradient(90deg, ${C.gold}, #f0b73f)` : `linear-gradient(90deg, ${C.leafL}, ${C.green})` }} />
+                            <div style={{ position: "absolute", left: `${goalPct}%`, top: -3, bottom: -3, width: 2, background: C.greenDk, borderRadius: 2 }} />
+                          </div>
+                          <span className="cs-hand" style={{ fontSize: 13, color: goalMet ? C.gold : C.green, whiteSpace: "nowrap" }}>
+                            {TOTAL === 0 ? "아직 없어요" : goalMet ? "달성! 🎉" : `${remain}명 더 🌟`}</span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                          <span style={{ fontSize: 11.5, color: C.inkSoft, whiteSpace: "nowrap" }}>🌳 우리 반 숲 {classPct}%</span>
+                          <div style={{ flex: 1, height: 5, background: "#eef2e8", borderRadius: 3, overflow: "hidden" }}>
+                            <div style={{ width: `${classPct}%`, height: "100%", borderRadius: 3, background: `linear-gradient(90deg, ${C.leafL}, ${C.green})`, transition: "width .6s ease" }} /></div>
+                          <span style={{ fontSize: 11, color: C.inkSoft, whiteSpace: "nowrap" }}>목표 {goalPct}% · {challengeDays}일</span>
+                        </div>
+                        {TOTAL === 0 && role === "teacher" && classInfo?.code && (
+                          <div style={{ fontSize: 11, color: C.inkSoft, marginTop: 4 }}>학급 코드 <b>{classInfo.code}</b>를 학생들에게 알려주세요!</div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (<>
                   <div style={{ padding: "0 18px 4px" }}>
                     <div style={{ background: "#fff", borderRadius: 16, padding: "12px 14px", border: `1px solid ${goalMet ? C.leafL : "#eee5d3"}` }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7 }}>
@@ -1917,6 +2132,24 @@ export default function App() {
                     <div style={{ height: 9, background: "#ffffff88", borderRadius: 6, overflow: "hidden" }}>
                       <div style={{ width: `${classPct}%`, height: "100%", borderRadius: 6, background: `linear-gradient(90deg, ${C.leafL}, ${C.green})`, transition: "width .6s ease" }} /></div>
                   </div>
+                  </>)}
+                  {lab3d ? (
+                    <React.Suspense fallback={<div style={{ padding: 60, textAlign: "center", color: C.inkSoft, fontSize: 14 }}>정원 문을 여는 중…</div>}>
+                      <Garden3D
+                        classInfo={classInfo} studentInfo={studentInfo} role={isReader ? "student" : role}
+                        myDress={myDress} dressReady={dressReady} onSaveDress={saveDress}
+                        myDecor={myDecor} onSaveDecor={saveDecor}
+                        trees={gardenOrder.map((id) => allTrees.find((t) => t.id === id)).filter((t) => t && !t.teacher).map((t) => ({ id: t.id, deco: t.deco, nick: t.nick, stage: t.stage, me: !!t.me, acc: (t.accessories || []).slice(0, MAX_EQUIPPED_ACCESSORIES) }))}
+                        teacherTree={(() => { const t = allTrees.find((x) => x.teacher); return t ? { id: t.id, deco: t.deco, nick: t.nick, stage: t.stage, me: !!t.me, acc: (t.accessories || []).slice(0, MAX_EQUIPPED_ACCESSORIES)  } : null; })()}
+                        classStage={communalStageInfo.stage} waterReady={waterReady} waterLeft={waterLeft} onWater={handleWater}
+                        onTapTree={(id) => { const t = allTrees.find((x) => x.id === id); if (t) setSelected(t); }}
+                        onTapClassTree={() => setShowCommunalDetail(true)}
+                        onGoLibrary={() => { setTab("read"); window.scrollTo(0, 0); }}
+                        onUnsupported={() => { setLab3d(false); showToast("이 기기에서는 3D 정원을 열 수 없어서 기본 화면으로 보여드려요."); }}
+                        showToast={showToast}
+                      />
+                    </React.Suspense>
+                  ) : (
                   <div style={{ position: "relative", width: "100%", aspectRatio: "941 / 1672", marginTop: 4, overflow: "hidden",
                     backgroundImage: `url(${forestBg})`, backgroundSize: "100% 100%", backgroundRepeat: "no-repeat" }}>
                     <div style={{ position: "absolute", left: "14%", top: "18%", fontSize: 20, zIndex: 40, animation: "cs-float 6s ease-in-out infinite" }}>🦋</div>
@@ -1953,7 +2186,9 @@ export default function App() {
                       });
                     })}
                   </div>
-                  <div style={{ textAlign: "center", fontSize: 12, color: "#4b6b3f", background: "#DDE9D3", marginTop: 6, padding: "16px 0 14px" }}>나무를 누르면 그 친구가 읽는 책이 보여요 🌿
+                  )}
+                  {/* 3D 정원은 화면 아래까지 꽉 차고 안내는 정원 안에 잠깐 뜸 → 아래 띠는 앨범이 있을 때만 */}
+                  {(!lab3d || albums.length > 0) && <div style={{ textAlign: "center", fontSize: 12, color: "#4b6b3f", background: "#DDE9D3", marginTop: lab3d ? 0 : 6, padding: lab3d ? "4px 0 14px" : "16px 0 14px" }}>{!lab3d && "나무를 누르면 그 친구가 읽는 책이 보여요 🌿"}
                     {albums.length > 0 && (
                       <div>
                         <button onClick={() => { setAlbumView(null); setShowAlbums(true); }} className="cs-jua" style={{ marginTop: 10,
@@ -1961,7 +2196,7 @@ export default function App() {
                           fontSize: 13.5, cursor: "pointer" }}>📚 지난 숲 앨범 ({albums.length})</button>
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </>
               )}
 
@@ -2018,8 +2253,27 @@ export default function App() {
                 </div>
               )}
 
+              {/* ── 읽기 탭 (시험 기능을 켠 기기만): 3D 도서관 ── */}
+              {tab === "read" && lab3d && (
+                <React.Suspense fallback={<div style={{ padding: 60, textAlign: "center", color: C.inkSoft, fontSize: 14 }}>도서관 문을 여는 중…</div>}>
+                  <Library3D
+                    classInfo={classInfo} studentInfo={studentInfo} role={isReader ? "student" : role} reading={reading}
+                    myDress={myDress} dressReady={dressReady} onSaveDress={saveDress}
+                    myBook={myBook} doneToday={doneToday} dailyTargetMinutes={dailyTargetMinutes}
+                    resumeMinutes={Math.floor(getResumeElapsed(false) / 60)} bonusResumeMinutes={Math.floor(getResumeElapsed(true) / 60)}
+                    extraToday={extraToday} extraTotal={extraTotal}
+                    onStartTarget={() => startReading("target")} onStartFree={() => startReading("free")} onStartBonus={() => startReading("free", true)}
+                    onPickBook={() => setTab("search")} onCompleteBook={handleCompleteBook}
+                    onTapFriend={(f) => { const m = classmates.find((c) => c.id === f.id); if (m) setSelected(m); else showToast(`${f.nick || "친구"}${f.state === "read" ? " · 읽는 중 📖" : ""}`); }}
+                    onUnsupported={() => { setLab3d(false); showToast("이 기기에서는 3D 도서관을 열 수 없어서 기본 화면으로 보여드려요."); }}
+                    showToast={showToast} waterLeft={waterLeft} onGoGarden={() => { setTab("forest"); window.scrollTo(0, 0); }}
+                    timer={reading ? { mm, ss, secs, readMode, isBonusRead, minRequired: isBonusRead ? 600 : dailyTargetMinutes * 60, onPause: pauseReading, onFinish: finishManual } : null}
+                  />
+                </React.Suspense>
+              )}
+
               {/* ── 읽기 탭 ── */}
-              {tab === "read" && (
+              {tab === "read" && !lab3d && (
                 <div style={{ padding: "40px 24px", display: "flex", flexDirection: "column", alignItems: "center", minHeight: "70vh", justifyContent: "center" }}>
                   <Tree stage={myStage} size={150} accessories={equippedAccessories} />
                   <div style={{ fontSize: 13, color: C.inkSoft, marginTop: 10 }}>오늘 읽을 책</div>
@@ -2029,7 +2283,7 @@ export default function App() {
                       fontSize: 12, textDecoration: "underline", textDecorationStyle: "dotted", cursor: "pointer", marginBottom: 4 }}>
                       📚 읽는 책 바꾸기</button>
                   )}
-                  {myBook && role === "student" && (
+                  {myBook && isReader && (
                     <button onClick={handleCompleteBook} style={{ border: "none", background: "transparent", color: C.gold,
                       fontSize: 12.5, textDecoration: "underline", cursor: "pointer", marginBottom: 8 }}>
                       🍎 이 책 다 읽었어요 (완독하기)</button>
@@ -2038,10 +2292,11 @@ export default function App() {
                     <>
                       <div className="cs-jua" style={{ background: "#fff", color: C.greenDk, textAlign: "center", padding: "16px 24px",
                         borderRadius: 18, fontSize: 16, border: `1px solid ${C.leafL}`, marginTop: 10 }}>오늘 물주기 완료 🌸<br />내일 또 만나요!</div>
-                      {role === "student" && myBook && (
+                      {isReader && myBook && (
                         <>
                           <div style={{ fontSize: 12, color: C.inkSoft, textAlign: "center", margin: "14px 0 8px", maxWidth: 260 }}>
-                            더 읽고 싶으면 자유롭게 읽어서 우리 반 나무에 보너스로 기여하고 악세서리도 받아보세요!</div>
+                            더 읽고 싶으면 자유롭게 읽어서 우리 반 나무에 보너스로 기여하고 악세서리도 받아보세요!
+                            <div style={{ marginTop: 4, color: C.greenDk }}>⏱️ 더 읽은 시간: 오늘 {extraToday}분 · 누적 {extraTotal}분</div></div>
                           <button onClick={() => startReading("free", true)} className="cs-jua" style={{ padding: "13px 22px", borderRadius: 18,
                             fontSize: 14.5, color: C.greenDk, cursor: "pointer", background: "#fff", border: `1.5px solid ${C.green}` }}>
                             {getResumeElapsed(true) > 0
@@ -2106,6 +2361,13 @@ export default function App() {
                     </div>
                   ) : (
                     <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div data-extra-total style={{ background: "#fff", borderRadius: 16, padding: "12px 14px", border: "1px solid #eee5d3", display: "flex", alignItems: "center", gap: 12 }}>
+                        <div style={{ fontSize: 26 }}>⏱️</div>
+                        <div style={{ flex: 1 }}>
+                          <div className="cs-jua" style={{ fontSize: 15, color: C.greenDk }}>더 읽은 시간 누적 {extraTotal}분</div>
+                          <div style={{ fontSize: 12, color: C.inkSoft, marginTop: 2 }}>오늘 {extraToday}분 · 목표 시간보다 더 읽은 시간(보너스 포함)이에요</div>
+                        </div>
+                      </div>
                       {myCompletedBooks.length > 0 && (
                         <div style={{ background: "#fff", borderRadius: 16, padding: 14, border: "1px solid #eee5d3" }}>
                           <div className="cs-jua" style={{ fontSize: 15, color: C.greenDk, marginBottom: 10 }}>
@@ -2132,7 +2394,7 @@ export default function App() {
                             <span className="cs-jua" style={{ fontSize: 14, color: C.greenDk }}>{e.date}</span>
                             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <span style={{ fontSize: 11.5, color: C.inkSoft }}>📖 {e.book}{e.minutes ? ` · ${e.minutes}분` : ""}{e.pages ? ` · ${e.pages}쪽` : ""}</span>
-                              {e.id && role === "student" && (
+                              {e.id && isReader && (
                                 <button onClick={() => handleOpenEditLog(e)} style={{ border: "none", background: "transparent",
                                   color: C.green, fontSize: 11, cursor: "pointer", textDecoration: "underline", padding: 0, whiteSpace: "nowrap" }}>✏️ 수정</button>
                               )}
@@ -2150,7 +2412,7 @@ export default function App() {
                           background: "transparent", color: C.inkSoft, fontSize: 12.5, cursor: "pointer", padding: 0,
                           textDecoration: "underline", textDecorationStyle: "dotted", alignSelf: "flex-start" }}>📖 사용법 다시 보기</button>
                       )}
-                      {role === "student" && studentInfo?.id && (
+                      {isReader && (
                         <div style={{ background: "#fff", borderRadius: 16, padding: 14, border: "1px solid #eee5d3", marginTop: 4 }}>
                           <div className="cs-jua" style={{ fontSize: 14.5, color: C.greenDk, marginBottom: 4 }}>🎀 나무 꾸미기</div>
                           <div style={{ fontSize: 11.5, color: C.inkSoft, marginBottom: 10 }}>
@@ -2354,7 +2616,7 @@ export default function App() {
                         const rad = ((angleOffset + (360 / n) * i - 90) * Math.PI) / 180;
                         const leftPct = FOREST_CENTER_X + ring.radius * 100 * Math.cos(rad);
                         const topPct = FOREST_CENTER_Y + ring.radius * 100 * Math.sin(rad) * FOREST_IMAGE_ASPECT;
-                        const isMe = role === "student" && t.id === studentInfo?.id;
+                        const isMe = isReader && t.id === studentInfo?.id;
                         return (
                           <div key={t.id || t.nick} onClick={() => setAlbumTree(t)} style={{ position: "absolute", left: `${leftPct}%`, top: `${topPct}%`,
                             transform: "translate(-50%,-100%)", zIndex: 10 + ringIndex, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -2488,7 +2750,7 @@ export default function App() {
                     {CHEERS.map((c) => (
                       <button key={c} onClick={async () => {
                         const nk = selected.nick; const toId = selected.id; setSelected(null);
-                        if (role === "student" && studentInfo?.id && toId) {
+                        if (isReader && toId) {
                           try { await sendCheer({ fromStudentId: studentInfo.id, toStudentId: toId, emoji: c }); }
                           catch { showToast("응원 전송에 실패했어요."); return; }
                         }
@@ -2570,6 +2832,24 @@ export default function App() {
                 background: "transparent", color: C.inkSoft, fontSize: 12, cursor: "pointer", marginBottom: 10, padding: 0,
                 textDecoration: "underline", textDecorationStyle: "dotted", display: "block" }}>📖 사용법 다시 보기</button>
 
+              {/* 선생님도 함께 읽기 */}
+              {teacherReads !== null && (
+                <div style={{ background: "#fff", borderRadius: 16, padding: 14, border: `1px solid ${teacherReads ? C.leafL : "#eee5d3"}`, marginBottom: 12 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div className="cs-jua" style={{ fontSize: 14.5, color: C.greenDk }}>🌳 선생님도 함께 읽기</div>
+                    <button onClick={() => toggleTeacherReads(!teacherReads)} disabled={teacherReadsBusy} role="switch" aria-checked={teacherReads} data-teacher-reads
+                      style={{ position: "relative", width: 52, height: 30, borderRadius: 15, border: "none", cursor: teacherReadsBusy ? "default" : "pointer",
+                        background: teacherReads ? C.green : "#d9d2c2", transition: "background .2s", flexShrink: 0 }}>
+                      <span style={{ position: "absolute", top: 3, left: teacherReads ? 25 : 3, width: 24, height: 24, borderRadius: 12, background: "#fff",
+                        boxShadow: "0 1px 3px #0003", transition: "left .2s" }} />
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: C.inkSoft, marginTop: 6, lineHeight: 1.6 }}>
+                    켜면 선생님도 이 계정 그대로 학생처럼 읽고, 소감을 쓰고, 정원 가운데 '선생님 나무'에 물을 줄 수 있어요.
+                    선생님 기록은 반 참여율·우리 반 숲·랭킹에는 들어가지 않아요. 꺼도 기록은 남아 있어요.</div>
+                </div>
+              )}
+
               {/* 목표 설정 */}
               <div style={{ background: "#fff", borderRadius: 16, padding: 14, border: "1px solid #eee5d3", marginBottom: 12 }}>
                 <div className="cs-jua" style={{ fontSize: 14.5, color: C.greenDk, marginBottom: 8 }}>🎯 오늘의 반 참여율 목표</div>
@@ -2595,7 +2875,7 @@ export default function App() {
                 </div>
                 <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
                   <input type="number" value={customTargetMinutes} onChange={(e) => setCustomTargetMinutes(e.target.value)}
-                    placeholder={`현재 ${dailyTargetMinutes}분 · 직접 입력`} style={{ flex: 1, padding: "9px 12px", borderRadius: 10,
+                    placeholder={`현재 ${dailyTargetMinutes}분 · 직접 입력`} style={{ flex: 1, minWidth: 0, padding: "9px 12px", borderRadius: 10,
                       border: "1.5px solid #d9d2c2", fontSize: 13.5, fontFamily: "inherit", outline: "none", background: "#fff", color: C.ink }} />
                   <button onClick={handleApplyCustomTargetMinutes} className="cs-jua" style={{ border: "none", background: C.greenDk,
                     color: "#fff", borderRadius: 10, padding: "9px 14px", fontSize: 13, cursor: "pointer" }}>적용</button>
@@ -2615,7 +2895,7 @@ export default function App() {
                 </div>
                 <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
                   <input type="number" value={customChallengeDays} onChange={(e) => setCustomChallengeDays(e.target.value)}
-                    placeholder={`현재 ${challengeDays}일 · 직접 입력`} style={{ flex: 1, padding: "9px 12px", borderRadius: 10,
+                    placeholder={`현재 ${challengeDays}일 · 직접 입력`} style={{ flex: 1, minWidth: 0, padding: "9px 12px", borderRadius: 10,
                       border: "1.5px solid #d9d2c2", fontSize: 13.5, fontFamily: "inherit", outline: "none", background: "#fff", color: C.ink }} />
                   <button onClick={handleApplyCustomChallengeDays} className="cs-jua" style={{ border: "none", background: C.greenDk,
                     color: "#fff", borderRadius: 10, padding: "9px 14px", fontSize: 13, cursor: "pointer" }}>적용</button>
@@ -2896,8 +3176,8 @@ export default function App() {
           </div>
         )}
 
-        {/* 타이머 */}
-        {reading && (
+        {/* 타이머 (3D 도서관 화면에서는 도서관이 보이도록 Library3D 안의 작은 타이머 카드를 대신 씀) */}
+        {reading && !(lab3d && tab === "read") && (
           <div style={{ position: "fixed", inset: 0, background: `linear-gradient(${C.skyTop}, ${C.skyBot})`, display: "flex",
             flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: Z.timer, padding: 24 }}>
             <div style={{ fontSize: 14, color: C.inkSoft }}>지금 읽는 책</div>
@@ -2908,13 +3188,7 @@ export default function App() {
               {readMode === "free" ? (isBonusRead ? "보너스로 자유롭게 읽는 중" : "자유롭게 읽는 중") : `목표 ${dailyTargetMinutes}분`}</div>
             <div style={{ fontSize: 13.5, color: C.inkSoft, marginTop: 6, textAlign: "center" }}>읽는 동안 나무에 물이 차올라요.<br />화면을 벗어나면 물주기가 멈춰요.</div>
             <div style={{ display: "flex", gap: 10, marginTop: 24 }}>
-              <button onClick={() => {
-                clearInterval(timerRef.current); setReading(false); syncReadingSession(false);
-                if (progressKey) setReadingProgress(progressKey, { mode: isBonusRead ? "bonus" : readMode, secs });
-                showToast(readMode === "target"
-                  ? `잠깐 멈췄어요. 다음에 이어서 읽으면 남은 ${Math.ceil(secs / 60)}분부터 시작해요 ⏱️`
-                  : `잠깐 멈췄어요. 다음에 이어서 읽으면 ${Math.floor(secs / 60)}분부터 이어서 시작해요 ⏱️`);
-              }} style={{ padding: "11px 20px", borderRadius: 14,
+              <button onClick={pauseReading} style={{ padding: "11px 20px", borderRadius: 14,
                 border: `1.5px solid ${C.inkSoft}55`, background: "transparent", color: C.inkSoft, fontSize: 14, cursor: "pointer" }}>⏸ 잠깐 멈추기</button>
               {readMode === "free" && (() => {
                 const minRequired = isBonusRead ? 600 : dailyTargetMinutes * 60;
@@ -2950,7 +3224,7 @@ export default function App() {
                 <div className="cs-jua" style={{ fontSize: 20, color: C.greenDk }}>오늘의 한 줄 🌱</div>
                 <button onClick={() => setReflecting(false)} style={{ border: "none", background: "transparent", color: C.inkSoft, fontSize: 20, cursor: "pointer", lineHeight: 1, padding: 4 }}>✕</button>
               </div>
-              <div style={{ fontSize: 13, color: C.inkSoft, margin: "3px 0 14px" }}>느낀점을 남겨야 나무에 물이 가요. (필수, 최소 {MIN_NOTE_LENGTH}자)</div>
+              <div style={{ fontSize: 13, color: C.inkSoft, margin: "3px 0 14px" }}>{waterReady ? "느낀점을 남기면 정원에서 줄 수 있는 물이 생겨요." : "느낀점을 남겨야 나무에 물이 가요."} (필수, 최소 {MIN_NOTE_LENGTH}자)</div>
 
               <div className="cs-jua" style={{ fontSize: 14.5, color: C.greenDk, marginBottom: 6 }}>📖 인상 깊은 구절 (선택)</div>
               <input ref={ocrInputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={handleOcrFileSelected} />
@@ -2985,14 +3259,14 @@ export default function App() {
                     setPageCount(v);
                     if (studentInfo?.id) setPendingReflection(studentInfo.id, { minutes: sessionMinutes, note, quote, pages: v });
                   }} placeholder="예: 20"
-                  style={{ flex: 1, padding: "9px 12px", borderRadius: 10, border: "1.5px solid #d9d2c2", fontSize: 14,
+                  style={{ flex: 1, minWidth: 0, width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: "1.5px solid #d9d2c2", fontSize: 14,
                     fontFamily: "inherit", color: C.ink, outline: "none", background: "#fff" }} />
               </div>
               <button onClick={submit} disabled={note.trim().length < MIN_NOTE_LENGTH || submitBusy} className="cs-jua" style={{ width: "100%", marginTop: 10, padding: 15, borderRadius: 16,
                 border: "none", fontSize: 17, color: "#fff", cursor: note.trim().length >= MIN_NOTE_LENGTH && !submitBusy ? "pointer" : "not-allowed",
                 background: note.trim().length >= MIN_NOTE_LENGTH && !submitBusy ? `linear-gradient(${C.green}, ${C.greenDk})` : "#c3ccbe",
                 boxShadow: note.trim().length >= MIN_NOTE_LENGTH ? "0 5px 14px #3f7e4e44" : "none" }}>
-                {submitBusy ? "저장 중..." : "💧 물 주기"}</button>
+                {submitBusy ? "저장 중..." : waterReady ? "📔 기록 저장" : "💧 물 주기"}</button>
             </div>
           </div>
         )}
