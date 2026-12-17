@@ -1561,7 +1561,6 @@ html { font-size: 16px; }
 }
 @media (min-width: 1800px) { .app { zoom: 1.22; } }
 @media (min-width: 1100px) { .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 0 20px; align-items: start; } }
-.view-switch button { padding-left: 16px; padding-right: 16px; white-space: nowrap; }
 /* 포스트잇 메모 */
 .postit-wrap { position: relative; display: flex; }
 .postit-wrap > .postit { flex: 1; }
@@ -1586,3 +1585,11 @@ html { font-size: 16px; }
 .wall-undo-row { display: flex; align-items: center; gap: 10px; background: #1B1B1A; color: #fff; border-radius: 12px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.2); font-size: 0.9rem; }
 .wall-undo-row .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wall-undo-row .link { color: #ffd479; font-weight: 700; }
+
+/* 세그먼트 다듬기: 칸 너비를 똑같이(가장 긴 글자에 맞춤), 고른 칸은 또렷하게, 안 고른 칸은 눌러 볼 수 있게 */
+.seg, .today-tabs, .cal-modes, .view-switch { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 14px; }
+.seg button, .today-tabs button, .cal-modes button, .view-switch button { min-width: 0; padding: 8px 18px; border-radius: 10px; transition: background .12s, color .12s; }
+.seg button:not(.on):hover:not(:disabled), .today-tabs button:not(.on):hover:not(:disabled), .cal-modes button:not(.on):hover:not(:disabled), .view-switch button:not(.on):hover:not(:disabled) { background: color-mix(in srgb, var(--card) 55%, transparent); color: var(--text); }
+.view-switch { margin-bottom: 16px; min-width: 300px; }
+.view-switch button { font-size: 0.95rem; padding: 10px 22px; }
+@media (max-width: 420px) { .view-switch { display: grid; width: 100%; min-width: 0; } }
