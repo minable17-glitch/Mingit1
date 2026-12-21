@@ -1,11 +1,15 @@
 // 포스트잇 벽: 분류마다 한 판, 업무 하나 = 포스트잇 한 장(색 = 분류).
 // 포스트잇을 누르면 그 업무가 열리고, 끌어다 다른 분류 판에 놓으면 분류가 바뀜(컴퓨터).
 // × 한 번(또는 휴지통으로 끌어다 놓기)이면 떼어 버림 — 몇 초 안에 '되돌리기' 가능, 그 뒤 지워짐.
+// ✓ 한 번이면 완료(보관함으로) — 몇 초 안에 되돌리기. 맨 위 '＋ 업무 추가'·맨 끝 '새 분류 판'으로 새 분류에도 바로 붙임.
 // 포스트잇마다 ✎ 로 메모를 바로 남기고(업무 화면의 메모와 같음), 판마다 ＋ 로 새 업무 포스트잇을 붙임.
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../lib/api.js';
 import { sortForBriefing } from '../lib/briefing.js';
 import { dueLabel, todayKST } from '../lib/date.js';
+
+const NEW_COLORS = ['#f2711c', '#3182f6', '#12a150', '#8b5cf6', '#e5488e', '#0f9d9a', '#d4a017', '#4f5bd5', '#c2410c', '#64748b'];
+const nextColor = (categories) => NEW_COLORS.find((c) => !categories.some((x) => (x.color || '').toLowerCase() === c)) ?? NEW_COLORS[categories.length % NEW_COLORS.length];
 
 export default function PostitWall({ tasks, categories, settings, reload, onOpen }) {
   const today = todayKST();
@@ -16,6 +20,7 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
   const [gone, setGone] = useState([]); // 떼어 버린(지우기 대기 중) 업무들
   const [dragging, setDragging] = useState(false);
   const [overTrash, setOverTrash] = useState(false);
+  const [finished, setFinished] = useState([]); // 방금 완료한 업무(되돌리기 알림)
   const timers = useRef({});
   const goneRef = useRef(gone);
   useEffect(() => { goneRef.current = gone; }, [gone]);
@@ -60,6 +65,35 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
     try { await api.updateTask(task, { category_id: cat.id }); await reload(); } catch (err) { alert(`옮기지 못했어요: ${err.message}`); } finally { setBusy(false); }
   }
 
+  // 완료: 바로 보관함으로, 6초 동안 되돌리기 알림
+  async function finish(task) {
+    setBusy(true);
+    try {
+      await api.completeTask(task);
+      setFinished((f) => [...f, task]);
+      setTimeout(() => setFinished((f) => f.filter((x) => x.id !== task.id)), 6000);
+      await reload();
+    } catch (err) { alert(`완료하지 못했어요: ${err.message}`); } finally { setBusy(false); }
+  }
+  async function unfinish(task) {
+    setFinished((f) => f.filter((x) => x.id !== task.id));
+    try { await api.reopenTask(task); await reload(); } catch (err) { alert(`되돌리지 못했어요: ${err.message}`); }
+  }
+  // 새 업무 (새 분류면 분류부터 만들고)
+  async function addAnywhere({ title, categoryId, newCategory }) {
+    setBusy(true);
+    try {
+      let catId = categoryId;
+      if (newCategory) {
+        const found = categories.find((c) => c.name.trim() === newCategory.trim());
+        catId = found ? found.id : (await api.createCategory({ name: newCategory, color: nextColor(categories) }, categories.length)).id;
+      }
+      if (title.trim()) await api.createTask({ title, categoryId: catId });
+      await reload();
+      return true;
+    } catch (err) { alert(`붙이지 못했어요: ${err.message}`); return false; } finally { setBusy(false); }
+  }
+
   async function saveMemo(task, text) {
     if (!text.trim()) return setMemoFor(null);
     setBusy(true);
@@ -73,6 +107,7 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
 
   return (
     <div className={`wall${busy ? ' busy' : ''}`}>
+      <WallAdd categories={categories} onAdd={addAnywhere} />
       {boards.map(({ c, items }) => (
         <section
           key={c.id || 'etc'}
@@ -123,6 +158,7 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
                     </span>
                   </button>
                   <button type="button" className="postit-x" onClick={() => trash(t)} aria-label={`${t.title} 떼어 버리기`} title="떼어 버리기">×</button>
+                  <button type="button" className="postit-done" onClick={() => finish(t)} aria-label={`${t.title} 완료`} title="완료">✓</button>
                   <button type="button" className="postit-pen" onClick={() => setMemoFor(t.id)} aria-label={`${t.title}에 메모 남기기`} title="메모 남기기">✎</button>
                   </div>
                 );
@@ -133,7 +169,8 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
           {c.id && adding !== c.id && <button type="button" className="link small wall-add" onClick={() => setAdding(c.id)}>＋ 포스트잇 붙이기</button>}
         </section>
       ))}
-      <p className="small muted wall-hint">포스트잇을 누르면 업무가 열려요. ✎ 메모 · × 떼어 버리기(몇 초 안에 되돌리기). 컴퓨터에서는 끌어다 다른 분류 판이나 🗑 휴지통에 놓을 수 있어요.</p>
+      <NewBoard categories={categories} onAdd={addAnywhere} />
+      <p className="small muted wall-hint">포스트잇을 누르면 업무가 열려요. ✓ 완료 · ✎ 메모 · × 떼어 버리기(몇 초 안에 되돌리기). 컴퓨터에서는 끌어다 다른 분류 판이나 🗑 휴지통에 놓을 수 있어요.</p>
 
       {dragging && (
         <div
@@ -148,8 +185,14 @@ export default function PostitWall({ tasks, categories, settings, reload, onOpen
           }}
         >🗑 여기 놓으면 버려요</div>
       )}
-      {gone.length > 0 && (
+      {(gone.length > 0 || finished.length > 0) && (
         <div className="wall-undo" role="status">
+          {finished.slice(-3).map((t) => (
+            <div key={`f-${t.id}`} className="wall-undo-row">
+              <span className="grow">✓ ‘{t.title}’ 완료! 보관함으로 옮겼어요</span>
+              <button className="link" onClick={() => unfinish(t)}>되돌리기</button>
+            </div>
+          ))}
           {gone.slice(-3).map((t) => (
             <div key={t.id} className="wall-undo-row">
               <span className="grow">🗑 ‘{t.title}’ 버렸어요</span>
@@ -181,6 +224,60 @@ function MemoNote({ task, tilt, onSave, onCancel, placeholder = '메모 (어디�
         <span className="grow" />
         <button className="small primary" disabled={!text.trim()}>{button}</button>
       </span>
+    </form>
+  );
+}
+
+// 맨 위: 어느 분류에든(새 분류도) 업무 한 장 붙이기
+function WallAdd({ categories, onAdd }) {
+  const [title, setTitle] = useState('');
+  const [cat, setCat] = useState('');
+  const [newName, setNewName] = useState('');
+  const isNew = cat === '__new' || !categories.length;
+  const catId = cat && cat !== '__new' ? cat : categories[0]?.id;
+  const ok = title.trim() && (isNew ? newName.trim() : catId);
+  async function submit(e) {
+    e.preventDefault();
+    if (!ok) return;
+    if (await onAdd({ title, categoryId: catId, newCategory: isNew ? newName : '' })) {
+      setTitle('');
+      if (isNew) { setNewName(''); setCat(''); }
+    }
+  }
+  return (
+    <form className="wall-addbar" onSubmit={submit}>
+      <input className="grow" placeholder="＋ 새 업무 포스트잇 (예: 학부모 상담 일정 잡기)" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <select value={isNew ? '__new' : (cat || catId || '')} onChange={(e) => setCat(e.target.value)} aria-label="분류">
+        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        <option value="__new">＋ 새 분류 만들기…</option>
+      </select>
+      {isNew && <input className="wall-newcat" placeholder="새 분류 이름" value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus={categories.length > 0} />}
+      <button className="primary" disabled={!ok}>붙이기</button>
+    </form>
+  );
+}
+
+// 맨 끝: 새 분류 판 만들기 (첫 업무는 넣어도 되고 안 넣어도 됨)
+function NewBoard({ categories, onAdd }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [title, setTitle] = useState('');
+  if (!open) return <button type="button" className="wall-board wall-newboard" onClick={() => setOpen(true)}>＋ 새 분류 판 만들기</button>;
+  async function submit(e) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    if (await onAdd({ title, newCategory: name })) { setOpen(false); setName(''); setTitle(''); }
+  }
+  return (
+    <form className="wall-board wall-newform" style={{ '--c': nextColor(categories) }} onSubmit={submit}>
+      <h2 className="wall-title"><span className="wall-dot" />새 분류</h2>
+      <input autoFocus placeholder="분류 이름 (예: 방과후, 연구회)" value={name} onChange={(e) => setName(e.target.value)} />
+      <input placeholder="첫 업무 (선택)" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <div className="row">
+        <button type="button" className="link small" onClick={() => setOpen(false)}>취소</button>
+        <span className="grow" />
+        <button className="primary" disabled={!name.trim()}>만들기</button>
+      </div>
     </form>
   );
 }
