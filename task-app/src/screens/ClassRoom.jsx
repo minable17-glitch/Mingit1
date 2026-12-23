@@ -233,7 +233,7 @@ function DocsPicker({ value, onChange }) {
 // ── 출결 ──────────────────────────────
 function Attendance({ day, month, students, records, run }) {
   const [editing, setEditing] = useState(null); // student id
-  const blank = { type: 'absent', reason: 'sick', memo: '', periods: '', docs: '', until: '' };
+  const blank = { type: 'absent', reason: 'sick', memo: '', periods: '', docs: '', until: '', editId: null };
   const [form, setForm] = useState(blank);
   const [copied, setCopied] = useState(false);
   const active = students.filter((s) => s.active);
@@ -269,9 +269,11 @@ function Attendance({ day, month, students, records, run }) {
                     {mine.map((r) => (
                       <div key={r.id} className="row small">
                         <span className="grow">{reasonLabel(r.reason)}{typeLabel(r.type)}{r.type !== 'absent' ? ` ${periodText(r.type, r.periods)}` : ''}{r.memo ? ` · ${r.memo}` : ''}{r.docs ? ` · 📎${r.docs}` : ''}</span>
-                        <button className="link" onClick={() => run(() => api.clearAttendance(r.id))}>지우기</button>
+                        <button type="button" className={`chip small${form.editId === r.id ? ' on' : ''}`} onClick={() => setForm(form.editId === r.id ? blank : { ...blank, type: r.type, reason: r.reason, memo: r.memo ?? '', periods: r.periods ?? '', docs: r.docs ?? '', editId: r.id })}>{form.editId === r.id ? '수정 취소' : '수정'}</button>
+                        <button type="button" className="chip small danger-chip" onClick={() => confirm(`${s.name} ${reasonLabel(r.reason)}${typeLabel(r.type)} 기록을 지울까요?`) && run(async () => { await api.clearAttendance(r.id); if (form.editId === r.id) setForm(blank); })}>지우기</button>
                       </div>
                     ))}
+                    {form.editId && <p className="small edit-note">✎ 위 기록을 고치는 중이에요. 바꾼 뒤 ‘수정 저장’을 누르세요.</p>}
                     <div className="row wrap">
                       {ATT_TYPES.map((t) => <button key={t.key} type="button" className={form.type === t.key ? 'chip on' : 'chip'} onClick={() => setForm({ ...form, type: t.key })}>{t.label}</button>)}
                     </div>
@@ -284,21 +286,27 @@ function Attendance({ day, month, students, records, run }) {
                       <>
                         <DocsPicker value={form.docs} onChange={(docs) => setForm({ ...form, docs })} />
                         {form.reason === 'approved' && /체험\s*학습/.test(form.memo) && <p className="small muted">현장체험학습은 첨부서류가 ‘체험학습신청서, 보고서’로 자동으로 적혀요.</p>}
-                        <label className="row small">
+                        {!form.editId && <label className="row small">
                           <span className="muted">여러 날이면 ~</span>
                           <input type="date" value={form.until} min={day} onChange={(e) => setForm({ ...form, until: e.target.value })} />
                           <span className="muted">까지 (주말·공휴일 빼고 저장)</span>
-                        </label>
+                        </label>}
                       </>
                     )}
                     {form.type !== 'absent' && <p className="small muted">지각·조퇴·결과의 첨부서류는 ‘학부모와연락’으로 자동으로 적혀요.</p>}
                     <div className="row">
                       <span className="grow" />
+                      {form.editId && <button type="button" onClick={() => setForm(blank)}>취소</button>}
                       <button className="primary" onClick={() => run(async () => {
+                        if (form.editId) {
+                          await api.updateAttendance(form.editId, form);
+                          setForm(blank);
+                          return;
+                        }
                         const days = form.type === 'absent' && form.until && form.until > day ? schoolDaysList(day, form.until) : null;
                         await api.setAttendance({ studentId: s.id, day, days, type: form.type, reason: form.reason, memo: form.memo, periods: form.periods, docs: form.docs });
                         setEditing(null);
-                      })}>저장</button>
+                      })}>{form.editId ? '수정 저장' : '저장'}</button>
                     </div>
                   </div>
                 )}

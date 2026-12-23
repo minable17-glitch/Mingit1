@@ -869,6 +869,12 @@ export async function setAttendance({ studentId, day, days, type, reason, memo, 
   ));
 }
 
+export async function updateAttendance(id, { type, reason, memo, periods, docs }) {
+  const { error } = await supabase.from('class_attendance')
+    .update({ type, reason, memo: memo?.trim() || null, periods: periods || null, docs: docs?.trim() || null }).eq('id', id);
+  if (error) throw new Error(error.code === '23505' ? '같은 날 같은 종류(결석·지각 등) 기록이 이미 있어요. 그 기록을 고치거나 지워 주세요.' : error.message);
+}
+
 export async function clearAttendance(id) {
   check(await supabase.from('class_attendance').delete().eq('id', id));
 }
