@@ -4,8 +4,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as api from '../lib/api.js';
 import { todayKST } from '../lib/date.js';
-import { classTrend, cleanExam, compareRounds, examStats, matchRoster, parseGradeTable, parsePasted, sortExams, studentHistory, weakSubjects } from '../lib/grades.js';
+import { classTrend, cleanExam, compareRounds, examStats, improvements, matchRoster, parseGradeTable, parsePasted, sortExams, studentHistory, weakSubjects } from '../lib/grades.js';
 import GradeCompare from './GradeCompare.jsx';
+import GradeGrowth from './GradeGrowth.jsx';
 
 const VIEW_KEY = 'task-keeper.grades-view';
 const change = (t) => (t == null ? '' : t === 0 ? ' · 지난번과 같음' : ` · 지난번보다 ${t > 0 ? '▲' : '▼'}${Math.abs(t)}`);
@@ -209,7 +210,7 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
   }
   return (
     <>
-      <div className="block">
+      <div className="block grades-wide">
         <h2>반에서 약한 과목 <span className="small muted">{exam && trend.exams.at(-1)?.name}</span></h2>
         <div className="weak-list">
           {trend.weakest.slice(0, 3).map((w, i) => (
@@ -222,6 +223,7 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
         </div>
       </div>
 
+      {exams.length >= 2 && <GradeGrowth exams={trend.exams} showRank={showRank} onStudent={onStudent} />}
       <GradeCompare key="class" title="반 평균 비교" name="반 평균" rounds={trend.exams.map((e) => ({ id: e.id, name: e.name, subjects: e.subjects, scores: examStats(e).subjectAvg }))} />
 
       <div className="block grades-wide">
@@ -311,7 +313,11 @@ function StudentView({ exams, people, who, setWho, showRank }) {
         </div>
       </div>
 
-      {last && <GradeCompare key={key} title="성적 비교" name={me?.name ?? ''} rounds={rounds} />}
+      {last && <GradeCompare key={key} title="성적 비교" name={me?.name ?? ''} rounds={rounds} showRank={showRank} place={(x, y) => {
+        const { list } = improvements(exams.find((e) => e.id === x), exams.find((e) => e.id === y));
+        const mine = list.find((g) => g.key === key);
+        return mine ? { ...mine, n: list.length } : null;
+      }} />}
 
       <div className="block">
         <h3 className="grades-sub">부족한 과목</h3>

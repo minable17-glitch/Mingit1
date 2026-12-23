@@ -1705,3 +1705,10 @@ html { font-size: 16px; }
 .line-chart .gd-scroll svg { width: auto; max-width: none; overflow: hidden; }
 .gd-val { paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
 @media (min-width: 1100px) { .grades > .grades-wide { grid-column: 1 / -1; } }
+/* 향상 순위 */
+.gg-best { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 14px 0 10px; }
+.gg-best > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--gup) 9%, var(--card)); border: 1px solid color-mix(in srgb, var(--gup) 35%, var(--line)); }
+.gg-best b { font-size: 1.1rem; word-break: keep-all; }
+.gg-best .gd-diff { font-size: 1.05rem; }
+.gg-sub { display: block; font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+.gd-grow { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }

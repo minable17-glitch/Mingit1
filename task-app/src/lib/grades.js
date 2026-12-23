@@ -175,3 +175,25 @@ export function commonAverages(rounds, key = 'scores') {
   const subjects = (rounds[0]?.subjects ?? []).filter((s) => rounds.every((r) => r.scores?.[s] != null));
   return { subjects, values: rounds.map((r) => round1(avg(subjects.map((s) => r[key]?.[s]).filter((v) => v != null)))) };
 }
+
+// 향상 순위: 두 회차를 다 본 학생마다 성적(둘 다 있는 과목 평균의 차이)과 등수(석차가 오른 칸 수) 변화.
+// scorePlace·rankPlace = 많이 오른 순서(같으면 같은 순위)
+export function improvements(examA, examB) {
+  if (!examA || !examB) return { list: [], missed: 0 };
+  const A = new Map(examStats(examA).students.map((s) => [s.key, s]));
+  const B = examStats(examB).students;
+  const list = [];
+  for (const b of B) {
+    const a = A.get(b.key);
+    if (!a || a.avg == null || b.avg == null) continue;
+    const c = compareRounds({ subjects: examA.subjects, scores: a.row.scores }, { subjects: examB.subjects, scores: b.row.scores });
+    if (c.diff == null) continue;
+    list.push({ key: b.key, number: b.row.number, name: b.row.name, from: c.avgA, to: c.avgB, score: c.diff, rankFrom: a.rank, rankTo: b.rank, rank: a.rank - b.rank });
+  }
+  for (const x of list) {
+    x.scorePlace = 1 + list.filter((y) => y.score > x.score).length;
+    x.rankPlace = 1 + list.filter((y) => y.rank > x.rank).length;
+  }
+  const keys = new Set([...A.keys(), ...B.map((s) => s.key)]);
+  return { list, missed: keys.size - list.length };
+}

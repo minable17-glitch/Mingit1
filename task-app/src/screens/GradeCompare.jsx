@@ -9,12 +9,13 @@ const FORMS = [['bars', '막대'], ['change', '변화'], ['radar', '방사형'],
 const clamp = (v) => Math.max(0, Math.min(100, v));
 const short = (t, n = 7) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
-function Diff({ v }) {
+export function Diff({ v }) {
   if (v == null) return <span className="gd-diff none">–</span>;
   return <span className={`gd-diff ${v > 0 ? 'up' : v < 0 ? 'down' : 'none'}`}>{v > 0 ? `▲${v}` : v < 0 ? `▼${Math.abs(v)}` : '같음'}</span>;
 }
 
-export default function GradeCompare({ title, name, rounds }) {
+// place(앞 회차 id, 뒤 회차 id) = 이 학생의 향상 기록(improvements 한 줄 + n) — 학생별 화면에서만
+export default function GradeCompare({ title, name, rounds, place, showRank = false }) {
   const [saved, setSaved] = useState(() => { try { return localStorage.getItem(FORM_KEY) || 'bars'; } catch { return 'bars'; } });
   const [aId, setA] = useState('');
   const [bId, setB] = useState('');
@@ -27,6 +28,7 @@ export default function GradeCompare({ title, name, rounds }) {
   const forms = FORMS.filter(([k]) => (k === 'ref' ? hasRef : a || k === 'table'));
   const form = forms.some(([k]) => k === saved) ? saved : forms[0][0];
   const cmp = compareRounds(a, b);
+  const grow = a && place ? place(a.id, b.id) : null;
 
   return (
     <div className="block gd">
@@ -44,6 +46,13 @@ export default function GradeCompare({ title, name, rounds }) {
               <span className="small muted">오른 과목 {cmp.up} · 내린 과목 {cmp.down}</span>
             </div>
           ) : <p className="small notice">두 회차에 같은 이름의 과목이 없어서 바로 비교할 수 없어요.</p>}
+          {grow && (
+            <p className="small gd-grow">
+              {showRank && <span>석차 {grow.rankFrom}등 → <b>{grow.rankTo}등</b> <Diff v={grow.rank} /></span>}
+              <span>성적 향상 <b>{grow.n}명 중 {grow.scorePlace}번째</b></span>
+              {showRank && <span>등수 향상 <b>{grow.rankPlace}번째</b></span>}
+            </p>
+          )}
           {cmp.common > 0 && cmp.onlyOne.length > 0 && <p className="small muted gd-note">한 회차에만 있는 과목은 평균 비교에서 뺐어요: {cmp.onlyOne.join(', ')}</p>}
         </>
       ) : <p className="small muted">회차를 하나 더 넣으면 두 성적을 나란히 비교할 수 있어요.</p>}

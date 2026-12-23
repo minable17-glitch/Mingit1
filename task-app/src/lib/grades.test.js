@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classTrend, cleanExam, commonAverages, compareRounds, examStats, matchRoster, parseGradeTable, parsePasted, studentHistory, weakSubjects } from './grades.js';
+import { classTrend, cleanExam, commonAverages, compareRounds, improvements, examStats, matchRoster, parseGradeTable, parsePasted, studentHistory, weakSubjects } from './grades.js';
 
 test('엑셀·시트 표 읽기: 머리글 찾기, 합계·석차 칸은 빼기', () => {
   const t = [['2학년 1반 성적'], ['번호', '이름', '국어', '수학', '영어', '합계', '석차'], [1, '가', 80, '70', 90, 240, 2], [2, '나', 90, 60, '', 150, 3], ['', '', '', '', '']];
@@ -65,4 +65,14 @@ test('두 회차 비교: 평균은 둘 다 있는 과목으로만', () => {
   assert.deepEqual([c.avgA, c.avgB, c.diff, c.up, c.down], [40, 43, 3, 1, 1]);
   assert.deepEqual(c.onlyOne, ['사회']);
   assert.deepEqual(commonAverages([a, b]).values, [40, 43]);
+});
+
+test('향상 순위: 성적·등수, 같은 값은 같은 순위, 한 회차만 본 학생은 빠짐', () => {
+  const ex = (id, o) => ({ id, subjects: ['국어'], rows: Object.entries(o).map(([k, v]) => ({ student_id: k, name: k, scores: { 국어: v } })) });
+  const { list, missed } = improvements(ex('1', { a: 50, b: 90, c: 70, d: 60 }), ex('2', { a: 95, b: 90, c: 70, e: 10 }));
+  const g = Object.fromEntries(list.map((x) => [x.key, x]));
+  assert.equal(missed, 2);
+  assert.deepEqual([g.a.score, g.a.rank, g.a.scorePlace, g.a.rankPlace], [45, 3, 1, 1]);
+  assert.deepEqual([g.b.score, g.b.rank, g.b.scorePlace], [0, -1, 2]);
+  assert.equal(g.c.scorePlace, 2);
 });
