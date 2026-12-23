@@ -286,11 +286,11 @@ function Attendance({ day, month, students, records, run }) {
                       <>
                         <DocsPicker value={form.docs} onChange={(docs) => setForm({ ...form, docs })} />
                         {form.reason === 'approved' && /체험\s*학습/.test(form.memo) && <p className="small muted">현장체험학습은 첨부서류가 ‘체험학습신청서, 보고서’로 자동으로 적혀요.</p>}
-                        {!form.editId && <label className="row small">
+                        <label className="row small">
                           <span className="muted">여러 날이면 ~</span>
                           <input type="date" value={form.until} min={day} onChange={(e) => setForm({ ...form, until: e.target.value })} />
-                          <span className="muted">까지 (주말·공휴일 빼고 저장)</span>
-                        </label>}
+                          <span className="muted">까지 (주말·공휴일 빼고 {form.editId ? '같은 내용으로 이어서 ' : ''}저장)</span>
+                        </label>
                       </>
                     )}
                     {form.type !== 'absent' && <p className="small muted">지각·조퇴·결과의 첨부서류는 ‘학부모와연락’으로 자동으로 적혀요.</p>}
@@ -300,6 +300,11 @@ function Attendance({ day, month, students, records, run }) {
                       <button className="primary" onClick={() => run(async () => {
                         if (form.editId) {
                           await api.updateAttendance(form.editId, form);
+                          // 기간을 넣었으면 다음 날부터 그날까지 같은 내용으로 이어서 저장(이미 있는 같은 종류 기록은 덮어씀)
+                          if (form.type === 'absent' && form.until && form.until > day) {
+                            const days = schoolDaysList(day, form.until).filter((d) => d > day);
+                            if (days.length) await api.setAttendance({ studentId: s.id, day, days, type: form.type, reason: form.reason, memo: form.memo, periods: form.periods, docs: form.docs });
+                          }
                           setForm(blank);
                           return;
                         }
