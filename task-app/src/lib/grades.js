@@ -57,6 +57,33 @@ export function matchRoster(rows, students) {
   });
 }
 
+// 합계·평균 같은 집계 줄(학생이 아님) 이름: '합계', '학급평균', '2학년 합계', '응시자수' …
+const SUMMARY = /^(\d*(학년|반)?|학급|전체|전교|과목|남|여|남자|여자)*(합계|총합계|총계|총점|총합|합|계|평균|평균점수|표준편차|편차|최고|최저|최고점|최저점|응시|응시자|응시자수|응시생수|인원|인원수|재적|재적수|석차|등급|만점|중앙값|분산)$/;
+
+// 학생이 아닌 줄과 잘못된 점수를 빼고 계산용 회차로 (원본은 rawRows 에 그대로).
+// 명렬표와 맞은 줄은 늘 학생. 안 맞은 줄은 집계 이름이거나, 다른 줄엔 번호가 있는데 혼자 없거나, 100점을 넘으면 집계 줄로 봄.
+export function cleanExam(exam) {
+  const all = exam?.rows ?? [];
+  const vals = all.flatMap((r) => Object.values(r.scores ?? {})).filter((v) => v != null).sort((a, b) => a - b);
+  const capped = !vals.length || vals[Math.floor(vals.length / 2)] <= 100; // 100점 만점 시험인지
+  const numbered = all.filter((r) => r.number != null).length > all.length / 2;
+  const isStudent = (r) => Boolean(r.student_id) || !(
+    SUMMARY.test(norm(r.name).replace(/[()[\]:.]/g, ''))
+    || (numbered && r.number == null)
+    || (capped && Object.values(r.scores ?? {}).some((v) => v > 100)));
+  const rows = [];
+  const excluded = [];
+  const badScores = [];
+  for (const r of all) {
+    if (!isStudent(r)) { excluded.push(r.name); continue; }
+    const entries = Object.entries(r.scores ?? {});
+    const bad = capped ? entries.filter(([, v]) => v > 100 || v < 0) : [];
+    if (bad.length) badScores.push(...bad.map(([k, v]) => `${r.name} ${k} ${v}`));
+    rows.push(bad.length ? { ...r, scores: Object.fromEntries(entries.filter((e) => !bad.includes(e))) } : r);
+  }
+  return { ...exam, rows, rawRows: exam?.rawRows ?? all, excluded, badScores };
+}
+
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 export const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
 const keyOf = (r) => r.student_id || `${r.number}|${r.name}`;
@@ -123,4 +150,28 @@ export function classTrend(exams) {
     .map(([s, v]) => ({ subject: s, avg: v, trend: prev?.stats.subjectAvg[s] != null ? round1(v - prev.stats.subjectAvg[s]) : null }))
     .sort((a, b) => a.avg - b.avg) : [];
   return { exams: list, series, overall: per.map((p) => p.stats.classAvg), weakest };
+}
+
+// 두 회차 비교: 과목마다 앞·뒤 점수와 차이. 평균은 두 회차에 다 있는 과목으로만(과목 수가 달라도 공평하게)
+export function compareRounds(a, b) {
+  const subjects = [...new Set([...(b?.subjects ?? []), ...(a?.subjects ?? [])])];
+  const rows = subjects.map((s) => {
+    const x = a?.scores?.[s] ?? null;
+    const y = b?.scores?.[s] ?? null;
+    return { subject: s, a: x, b: y, diff: x == null || y == null ? null : round1(y - x), refA: a?.ref?.[s] ?? null, refB: b?.ref?.[s] ?? null };
+  }).filter((r) => r.a != null || r.b != null);
+  const both = rows.filter((r) => r.diff != null);
+  const avgA = round1(avg(both.map((r) => r.a)));
+  const avgB = round1(avg(both.map((r) => r.b)));
+  return {
+    rows, common: both.length, onlyOne: rows.filter((r) => r.diff == null).map((r) => r.subject),
+    avgA, avgB, diff: both.length ? round1(avgB - avgA) : null,
+    up: both.filter((r) => r.diff > 0).length, down: both.filter((r) => r.diff < 0).length,
+  };
+}
+
+// 모든 회차에 다 있는 과목만으로 낸 평균 흐름 (key: 'scores' 또는 'ref')
+export function commonAverages(rounds, key = 'scores') {
+  const subjects = (rounds[0]?.subjects ?? []).filter((s) => rounds.every((r) => r.scores?.[s] != null));
+  return { subjects, values: rounds.map((r) => round1(avg(subjects.map((s) => r[key]?.[s]).filter((v) => v != null)))) };
 }

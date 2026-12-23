@@ -1662,3 +1662,46 @@ html { font-size: 16px; }
 .grades-search { flex: 0 1 260px; min-height: 42px; }
 .exam-rename { margin: 8px 0; padding: 10px; border-radius: 10px; background: var(--fill); }
 .exam-rename input { min-height: 42px; }
+
+/* ── 성적: 두 회차 비교 ── */
+.gd { --ga: #a3afbd; --gb: var(--primary); --gup: #0e8a45; --gdown: #B3321F; min-width: 0; }
+@media (prefers-color-scheme: dark) { .gd { --ga: #7d8896; --gup: #3ecb7c; --gdown: #ff8a75; } }
+.gd h2 { margin: 0 0 10px; }
+.gd-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; max-width: 460px; }
+.gd-pick label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gd-pick label i { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--gb); }
+.gd-pick .gd-a i { background: var(--ga); }
+.gd-pick select { flex: 1; min-width: 0; width: 100%; min-height: 44px; }
+.gd-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 14px 0 4px; font-variant-numeric: tabular-nums; }
+.gd-from { font-size: 1.25rem; color: var(--muted); font-weight: 600; }
+.gd-to { font-size: 1.9rem; line-height: 1.1; }
+.gd-note { margin: 0; }
+.gd-diff { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gd-diff.up { color: var(--gup); } .gd-diff.down { color: var(--gdown); } .gd-diff.none { color: var(--muted); }
+.gd-forms { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+.gd-forms .chip { min-height: 40px; padding: 4px 14px; }
+.gd-scroll { overflow-x: auto; }
+.gd-scroll svg, .gd-radar { display: block; }
+.gd-radar { width: 100%; max-width: 440px; margin: 0 auto; }
+.gd rect.a { fill: var(--ga); } .gd rect.b { fill: var(--gb); }
+.gd-val { font-size: 13px; font-weight: 700; fill: var(--text); } .gd-val.a { fill: var(--muted); font-weight: 600; }
+.gd-subj { font-size: 13px; font-weight: 700; fill: var(--text); }
+.gd-small { font-size: 12px; font-weight: 500; fill: var(--muted); }
+.gd-delta { font-size: 13px; font-weight: 800; fill: var(--muted); } .gd-delta.up { fill: var(--gup); } .gd-delta.down { fill: var(--gdown); }
+.gd-refline { stroke: var(--text); stroke-width: 2; stroke-dasharray: 3 2; }
+.lc-legend i.gd-key { width: 12px; height: 12px; border-radius: 4px; }
+.gd-key.a { background: var(--ga); } .gd-key.b { background: var(--gb); }
+.lc-legend i.gd-key.ref { height: 0; border-radius: 0; border-top: 2px dashed var(--text); }
+.gd-change { list-style: none; margin: 0; padding: 0; }
+.gd-change li { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) auto 3.2em; gap: 12px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); }
+.gd-change .gd-diff { text-align: right; }
+.gd-change-num { font-size: 0.88rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gd-track { position: relative; height: 4px; border-radius: 2px; background: var(--fill); }
+.gd-link { position: absolute; top: -1px; height: 6px; border-radius: 3px; } .gd-link.up { background: var(--gup); } .gd-link.down { background: var(--gdown); }
+.gd-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 3px solid var(--ga); background: var(--card); }
+.gd-dot.b { background: var(--gb); border-color: var(--gb); } .gd-dot.b.up { background: var(--gup); border-color: var(--gup); } .gd-dot.b.down { background: var(--gdown); border-color: var(--gdown); }
+.gd-web { fill: none; stroke: var(--line); stroke-width: 1; }
+.gd-area { stroke-width: 2.5; stroke-linejoin: round; } .gd-area.a { fill: color-mix(in srgb, var(--ga) 25%, transparent); stroke: var(--ga); } .gd-area.b { fill: color-mix(in srgb, var(--gb) 22%, transparent); stroke: var(--gb); } .gd-area.ref { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.line-chart .gd-scroll svg { width: auto; max-width: none; overflow: hidden; }
+.gd-val { paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+@media (min-width: 1100px) { .grades > .grades-wide { grid-column: 1 / -1; } }

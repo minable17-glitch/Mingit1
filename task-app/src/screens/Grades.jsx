@@ -4,9 +4,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as api from '../lib/api.js';
 import { todayKST } from '../lib/date.js';
-import { classTrend, examStats, matchRoster, parseGradeTable, parsePasted, round1, sortExams, studentHistory, weakSubjects } from '../lib/grades.js';
+import { classTrend, cleanExam, compareRounds, examStats, matchRoster, parseGradeTable, parsePasted, sortExams, studentHistory, weakSubjects } from '../lib/grades.js';
+import GradeCompare from './GradeCompare.jsx';
 
-const COLORS = ['#3182f6', '#f2711c', '#12a150', '#8b5cf6', '#e5488e', '#0f9d9a', '#b8860b', '#64748b', '#c2410c', '#4f5bd5'];
 const VIEW_KEY = 'task-keeper.grades-view';
 const change = (t) => (t == null ? '' : t === 0 ? ' · 지난번과 같음' : ` · 지난번보다 ${t > 0 ? '▲' : '▼'}${Math.abs(t)}`);
 
@@ -32,7 +32,7 @@ export default function Grades({ students = [] }) {
   if (exams === null) return <p className="muted">불러오는 중…</p>;
   if (exams === false) return <p className="notice">성적 기능을 준비하는 중이에요. 잠시 뒤 다시 열어 주세요.</p>;
 
-  const list = sortExams(exams);
+  const list = sortExams(exams).map(cleanExam); // 합계·평균 줄은 빼고 계산 (저장된 원본은 그대로)
   const exam = list.find((e) => e.id === examId) ?? list.at(-1);
   const people = peopleOf(list, students);
   const found = q.trim() ? people.filter((p) => p.name.includes(q.trim().replace(/\s+/g, ''))) : [];
@@ -93,7 +93,8 @@ function Importer({ students, count, onSaved }) {
     const p = parseGradeTable(table);
     if (p.error) { setParsed(null); setMsg(p.error); return; }
     setMsg('');
-    setParsed({ ...p, rows: matchRoster(p.rows, students) });
+    const c = cleanExam({ subjects: p.subjects, rows: matchRoster(p.rows, students) });
+    setParsed({ subjects: p.subjects, rows: c.rows, excluded: c.excluded, badScores: c.badScores });
   };
 
   async function readFile(file) {
@@ -139,6 +140,8 @@ function Importer({ students, count, onSaved }) {
       {parsed && (
         <div className="stack">
           <p className="small"><b>{parsed.rows.length}명</b> · 과목 {parsed.subjects.length}개: {parsed.subjects.join(', ')}</p>
+          {parsed.excluded.length > 0 && <p className="small muted">학생이 아닌 줄 {parsed.excluded.length}개는 뺐어요: {parsed.excluded.join(', ')}</p>}
+          {parsed.badScores.length > 0 && <p className="small notice">100점을 넘는 점수는 뺐어요. 엑셀을 확인해 주세요: {parsed.badScores.join(', ')}</p>}
           {unmatched.length > 0 && <p className="small notice">명렬표에 없는 이름 {unmatched.length}명: {unmatched.map((r) => r.name).join(', ')} — 그대로 저장되지만, 명렬표 이름과 같아야 학생별로 이어서 볼 수 있어요.</p>}
           <div className="grade-table-wrap">
             <table className="grade-table">
@@ -195,7 +198,6 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
   const trend = useMemo(() => classTrend(exams), [exams]);
   const st = examStats(exam);
   const sorted = [...st.students].sort((a, b) => (Number(a.row.number) || 999) - (Number(b.row.number) || 999));
-  const labels = trend.exams.map((e) => e.name);
   async function remove() {
     if (!confirm(`‘${exam.name}’ 성적을 지울까요? 되돌릴 수 없어요.`)) return;
     try { await api.deleteExam(exam.id); setExamId(''); reload(); } catch (e) { alert(`지우지 못했어요: ${e.message}`); }
@@ -203,7 +205,7 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
   async function rename(e) {
     e.preventDefault();
     if (!renaming?.name.trim()) return;
-    try { await api.saveExam({ ...exam, name: renaming.name, day: renaming.day || exam.day }); setRenaming(null); reload(); } catch (err) { alert(`바꾸지 못했어요: ${err.message}`); }
+    try { await api.saveExam({ ...exam, rows: exam.rawRows, name: renaming.name, day: renaming.day || exam.day }); setRenaming(null); reload(); } catch (err) { alert(`바꾸지 못했어요: ${err.message}`); }
   }
   return (
     <>
@@ -218,12 +220,11 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
             </div>
           ))}
         </div>
-        {exams.length >= 2
-          ? <LineChart title="과목별 반 평균 변화" labels={labels} series={trend.series.map((s, i) => ({ name: s.subject, color: COLORS[i % COLORS.length], values: s.values }))} />
-          : <p className="small muted">회차가 2개 이상이면 반 평균이 어떻게 바뀌는지 그래프로 보여요.</p>}
       </div>
 
-      <div className="block">
+      <GradeCompare key="class" title="반 평균 비교" name="반 평균" rounds={trend.exams.map((e) => ({ id: e.id, name: e.name, subjects: e.subjects, scores: examStats(e).subjectAvg }))} />
+
+      <div className="block grades-wide">
         <div className="row wrap">
           <select value={exam.id} onChange={(e) => setExamId(e.target.value)} aria-label="회차">
             {exams.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.day})</option>)}
@@ -266,6 +267,7 @@ function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
             </tfoot>
           </table>
         </div>
+        {exam.excluded.length > 0 && <p className="small muted">학생이 아닌 줄은 빼고 계산했어요: {exam.excluded.join(', ')}</p>}
         <p className="small muted">빨간 칸 = 그 과목 반 평균보다 10점 이상 낮음, 굵은 칸 = 10점 이상 높음. 이름을 누르면 학생별로 봐요.</p>
       </div>
     </>
@@ -289,9 +291,9 @@ function StudentView({ exams, people, who, setWho, showRank }) {
   const hist = key ? studentHistory(exams, key) : [];
   const weak = key ? weakSubjects(exams, key) : [];
   const last = hist.at(-1);
-  const prev = hist.at(-2);
   const lacking = weak.filter((w) => w.gap < 0).slice(0, 3);
-  const subjects = last?.exam.subjects ?? [];
+  const rounds = hist.map((h) => ({ id: h.exam.id, name: h.exam.name, subjects: h.exam.subjects, scores: h.row.scores, ref: h.stats.subjectAvg }));
+  const step = rounds.length >= 2 ? compareRounds(rounds.at(-2), rounds.at(-1)) : null;
 
   return (
     <>
@@ -303,11 +305,15 @@ function StudentView({ exams, people, who, setWho, showRank }) {
           {last && (
             <span className="small grow">
               최근 <b>{last.exam.name}</b> 평균 <b>{last.me.avg}</b>점{showRank && ` · 석차 ${last.me.rank}/${last.stats.students.length}`}
-              {prev && <> · 지난번보다 <b className={last.me.avg >= prev.me.avg ? 'up' : 'down'}>{last.me.avg >= prev.me.avg ? '▲' : '▼'}{Math.abs(round1(last.me.avg - prev.me.avg))}</b></>}
+{step?.diff != null && <> · 지난번보다 <b className={step.diff >= 0 ? 'up' : 'down'}>{step.diff === 0 ? '같음' : `${step.diff > 0 ? '▲' : '▼'}${Math.abs(step.diff)}`}</b>{step.onlyOne.length > 0 && ' (같은 과목끼리)'}</>}
             </span>
           )}
         </div>
+      </div>
 
+      {last && <GradeCompare key={key} title="성적 비교" name={me?.name ?? ''} rounds={rounds} />}
+
+      <div className="block">
         <h3 className="grades-sub">부족한 과목</h3>
         {lacking.length === 0 ? <p className="small muted">{me?.name} 학생은 모든 과목이 반 평균 이상이에요. 👍</p> : (
           <div className="weak-list">
@@ -322,104 +328,6 @@ function StudentView({ exams, people, who, setWho, showRank }) {
         )}
         <p className="small muted">회차마다 (내 점수 − 반 평균)을 내고, 최근 회차일수록 크게 쳐서 많이 모자란 과목부터 보여요.</p>
       </div>
-
-      {last && (
-        <div className="block">
-          <h3 className="grades-sub">최근 회차 과목별 · 반 평균과 비교</h3>
-          <ul className="bar-compare">
-            {subjects.map((s) => {
-              const v = last.row.scores?.[s];
-              const a = last.stats.subjectAvg[s];
-              const low = v != null && a != null && v < a;
-              return (
-                <li key={s}>
-                  <span className="bc-name">{s}</span>
-                  <span className="bc-track">
-                    {v != null && <span className={`bc-bar${low ? ' low' : ''}`} style={{ width: `${Math.max(0, Math.min(100, v))}%` }} />}
-                    {a != null && <span className="bc-avg" style={{ left: `${Math.max(0, Math.min(100, a))}%` }} title={`반 평균 ${a}`} />}
-                  </span>
-                  <span className="bc-num"><b>{v ?? '-'}</b> <span className="muted small">/ 반 {a ?? '-'}</span></span>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="small muted">막대 = 학생 점수(반 평균보다 낮으면 빨강), 세로 선 = 반 평균</p>
-        </div>
-      )}
-
-      {hist.length >= 2 && (
-        <div className="block">
-          <LineChart
-            title="평균 변화"
-            labels={hist.map((h) => h.exam.name)}
-            series={[
-              { name: `${me?.name} 평균`, color: COLORS[0], values: hist.map((h) => h.me.avg) },
-              { name: '반 평균', color: '#9aa0a6', dashed: true, values: hist.map((h) => h.stats.classAvg) },
-            ]}
-          />
-          <LineChart
-            title="과목별 점수 변화"
-            labels={hist.map((h) => h.exam.name)}
-            series={[...new Set(hist.flatMap((h) => h.exam.subjects))].map((s, i) => ({ name: s, color: COLORS[i % COLORS.length], values: hist.map((h) => h.row.scores?.[s] ?? null) }))}
-          />
-        </div>
-      )}
-      {hist.length === 1 && <p className="small muted">회차가 2개 이상 쌓이면 성적 변화 그래프가 보여요.</p>}
     </>
-  );
-}
-
-// ── 꺾은선 그래프 (SVG). 점에 마우스를 올리면 값 ──
-function LineChart({ title, labels, series }) {
-  const [hover, setHover] = useState(null);
-  const W = 640; const H = 240; const L = 36; const R = 14; const T = 14; const B = 34;
-  const all = series.flatMap((s) => s.values).filter((v) => v != null);
-  if (!all.length) return null;
-  const lo = Math.max(0, Math.floor((Math.min(...all) - 5) / 10) * 10);
-  const hi = Math.min(100, Math.max(lo + 10, Math.ceil((Math.max(...all) + 5) / 10) * 10));
-  const x = (i) => (labels.length === 1 ? (L + W - R) / 2 : L + (i * (W - L - R)) / (labels.length - 1));
-  const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
-  const ticks = [];
-  for (let v = lo; v <= hi; v += (hi - lo) > 40 ? 20 : 10) ticks.push(v);
-  return (
-    <figure className="line-chart">
-      <figcaption>{title}</figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
-        {ticks.map((v) => (
-          <g key={v}>
-            <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="lc-grid" />
-            <text x={L - 6} y={y(v) + 4} textAnchor="end" className="lc-tick">{v}</text>
-          </g>
-        ))}
-        {labels.map((l, i) => (
-          <g key={i}>
-            {hover === i && <line x1={x(i)} x2={x(i)} y1={T} y2={H - B} className="lc-cross" />}
-            <text x={x(i)} y={H - 12} textAnchor="middle" className="lc-tick">{l.length > 8 ? `${l.slice(0, 8)}…` : l}</text>
-            <rect x={x(i) - (W - L - R) / Math.max(2, labels.length * 2)} y={T} width={(W - L - R) / Math.max(1, labels.length)} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} />
-          </g>
-        ))}
-        {series.map((s) => {
-          const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)]));
-          const d = pts.reduce((acc, p, i) => (p ? `${acc}${acc && pts[i - 1] ? 'L' : 'M'}${p[0]},${p[1]}` : acc), '');
-          return (
-            <g key={s.name} style={{ color: s.color }}>
-              <path d={d} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray={s.dashed ? '6 5' : undefined} />
-              {pts.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r={hover === i ? 5.5 : 4} fill="currentColor" stroke="var(--card, #fff)" strokeWidth="2" />)}
-            </g>
-          );
-        })}
-      </svg>
-      {hover != null && (
-        <div className="lc-tip">
-          <b>{labels[hover]}</b>
-          {series.filter((s) => s.values[hover] != null).sort((a, b) => b.values[hover] - a.values[hover]).map((s) => (
-            <span key={s.name}><i style={{ background: s.color }} />{s.name} <b>{s.values[hover]}</b></span>
-          ))}
-        </div>
-      )}
-      <div className="lc-legend">
-        {series.map((s) => <span key={s.name}><i className={s.dashed ? 'dash' : ''} style={{ background: s.color }} />{s.name}</span>)}
-      </div>
-    </figure>
   );
 }
