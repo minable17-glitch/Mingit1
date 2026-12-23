@@ -1658,3 +1658,7 @@ html { font-size: 16px; }
 .att-edit .danger-chip { color: #B3321F; border-color: color-mix(in srgb, #B3321F 40%, var(--line)); }
 .att-edit .danger-chip:hover:not(:disabled) { background: #B3321F; color: #fff; }
 .edit-note { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--primary-soft, var(--fill)); }
+.grades-tools { margin-top: 12px; align-items: center; }
+.grades-search { flex: 0 1 260px; min-height: 42px; }
+.exam-rename { margin: 8px 0; padding: 10px; border-radius: 10px; background: var(--fill); }
+.exam-rename input { min-height: 42px; }

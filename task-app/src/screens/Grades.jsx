@@ -18,6 +18,9 @@ export default function Grades({ students = [] }) {
   const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* 괜찮음 */ } };
   const [examId, setExamId] = useState('');
   const [who, setWho] = useState('');
+  const [q, setQ] = useState('');
+  const [showRank, setShowRankState] = useState(() => { try { return localStorage.getItem('task-keeper.grades-rank') !== '0'; } catch { return true; } });
+  const setShowRank = (v) => { setShowRankState(v); try { localStorage.setItem('task-keeper.grades-rank', v ? '1' : '0'); } catch { /* 괜찮음 */ } };
 
   useEffect(() => {
     let alive = true;
@@ -31,6 +34,15 @@ export default function Grades({ students = [] }) {
 
   const list = sortExams(exams);
   const exam = list.find((e) => e.id === examId) ?? list.at(-1);
+  const people = peopleOf(list, students);
+  const found = q.trim() ? people.filter((p) => p.name.includes(q.trim().replace(/\s+/g, ''))) : [];
+  // 이름을 치면 그 학생 성적으로 바로
+  const search = (text) => {
+    setQ(text);
+    const t = text.trim().replace(/\s+/g, '');
+    const hit = t && people.find((p) => p.name === t) ? people.find((p) => p.name === t) : t ? people.find((p) => p.name.includes(t)) : null;
+    if (hit) { setWho(hit.key); setView('student'); }
+  };
 
   return (
     <div className="grades">
@@ -45,14 +57,24 @@ export default function Grades({ students = [] }) {
           )}
           <button className="primary" onClick={() => setAdding((a) => !a)}>{adding ? '닫기' : '＋ 성적 넣기'}</button>
         </div>
+        {list.length > 0 && (
+          <div className="row wrap grades-tools">
+            <input type="search" className="grades-search" placeholder="🔍 학생 이름으로 찾기" value={q} onChange={(e) => search(e.target.value)} aria-label="학생 이름 찾기" />
+            {q.trim() && (found.length
+              ? found.length > 1 && found.slice(0, 8).map((p) => <button key={p.key} type="button" className={p.key === who ? 'chip on' : 'chip'} onClick={() => { setWho(p.key); setView('student'); }}>{p.number ? `${p.number}번 ` : ''}{p.name}</button>)
+              : <span className="small muted">‘{q.trim()}’ 학생을 찾지 못했어요.</span>)}
+            <span className="grow" />
+            <label className="toggle"><input type="checkbox" checked={showRank} onChange={(e) => setShowRank(e.target.checked)} /> 석차 보기</label>
+          </div>
+        )}
         {adding && <Importer students={students} count={list.length} onSaved={(e) => { setAdding(false); setExamId(e.id); reload(); }} />}
         {!list.length && !adding && <p className="small muted">‘＋ 성적 넣기’로 시험 회차마다 엑셀 파일을 넣으면, 반 평균 변화와 학생별 부족한 과목을 볼 수 있어요.</p>}
       </div>
 
       {list.length > 0 && view === 'class' && (
-        <ClassView exams={list} exam={exam} setExamId={setExamId} onStudent={(k) => { setWho(k); setView('student'); }} reload={reload} />
+        <ClassView exams={list} exam={exam} setExamId={setExamId} onStudent={(k) => { setWho(k); setView('student'); }} reload={reload} showRank={showRank} />
       )}
-      {list.length > 0 && view === 'student' && <StudentView exams={list} students={students} who={who} setWho={setWho} />}
+      {list.length > 0 && view === 'student' && <StudentView exams={list} people={people} who={who} setWho={setWho} showRank={showRank} />}
       <p className="small muted privacy-line">🔒 성적은 선생님 본인만 볼 수 있어요. 학교 개인정보 지침에 맞게 쓰고, 학년이 끝나면 명렬표의 ‘학급 기록 모두 지우기’로 함께 지울 수 있어요.</p>
     </div>
   );
@@ -168,7 +190,8 @@ async function downloadTemplate(students) {
 }
 
 // ── 반 전체 ──
-function ClassView({ exams, exam, setExamId, onStudent, reload }) {
+function ClassView({ exams, exam, setExamId, onStudent, reload, showRank }) {
+  const [renaming, setRenaming] = useState(null); // { name, day }
   const trend = useMemo(() => classTrend(exams), [exams]);
   const st = examStats(exam);
   const sorted = [...st.students].sort((a, b) => (Number(a.row.number) || 999) - (Number(b.row.number) || 999));
@@ -176,6 +199,11 @@ function ClassView({ exams, exam, setExamId, onStudent, reload }) {
   async function remove() {
     if (!confirm(`‘${exam.name}’ 성적을 지울까요? 되돌릴 수 없어요.`)) return;
     try { await api.deleteExam(exam.id); setExamId(''); reload(); } catch (e) { alert(`지우지 못했어요: ${e.message}`); }
+  }
+  async function rename(e) {
+    e.preventDefault();
+    if (!renaming?.name.trim()) return;
+    try { await api.saveExam({ ...exam, name: renaming.name, day: renaming.day || exam.day }); setRenaming(null); reload(); } catch (err) { alert(`바꾸지 못했어요: ${err.message}`); }
   }
   return (
     <>
@@ -201,12 +229,21 @@ function ClassView({ exams, exam, setExamId, onStudent, reload }) {
             {exams.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.day})</option>)}
           </select>
           <span className="small muted grow">반 평균 {st.classAvg ?? '-'}점 · {st.students.length}명</span>
+          <button className="link small" onClick={() => setRenaming(renaming ? null : { name: exam.name, day: exam.day })}>✎ 회차 이름 바꾸기</button>
           <button className="link small muted" onClick={remove}>이 회차 지우기</button>
         </div>
+        {renaming && (
+          <form className="row wrap exam-rename" onSubmit={rename}>
+            <input className="grow" autoFocus value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} aria-label="회차 이름" placeholder="회차 이름" />
+            <input type="date" value={renaming.day} onChange={(e) => setRenaming({ ...renaming, day: e.target.value })} aria-label="시험 날짜" />
+            <button type="button" onClick={() => setRenaming(null)}>취소</button>
+            <button className="primary" disabled={!renaming.name.trim()}>저장</button>
+          </form>
+        )}
         <div className="grade-table-wrap">
           <table className="grade-table">
             <thead>
-              <tr><th>번호</th><th className="name">이름</th>{exam.subjects.map((s) => <th key={s}>{s}</th>)}<th>평균</th><th>석차</th></tr>
+              <tr><th>번호</th><th className="name">이름</th>{exam.subjects.map((s) => <th key={s}>{s}</th>)}<th>평균</th>{showRank && <th>석차</th>}</tr>
             </thead>
             <tbody>
               {sorted.map((s) => (
@@ -220,12 +257,12 @@ function ClassView({ exams, exam, setExamId, onStudent, reload }) {
                     return <td key={sub} className={cls}>{v ?? ''}</td>;
                   })}
                   <td className="sum">{s.avg ?? ''}</td>
-                  <td>{s.rank ?? ''}</td>
+                  {showRank && <td>{s.rank ?? ''}</td>}
                 </tr>
               ))}
             </tbody>
             <tfoot>
-              <tr><td /><th className="name">반 평균</th>{exam.subjects.map((s) => <td key={s}>{st.subjectAvg[s] ?? ''}</td>)}<td className="sum">{st.classAvg ?? ''}</td><td /></tr>
+              <tr><td /><th className="name">반 평균</th>{exam.subjects.map((s) => <td key={s}>{st.subjectAvg[s] ?? ''}</td>)}<td className="sum">{st.classAvg ?? ''}</td>{showRank && <td />}</tr>
             </tfoot>
           </table>
         </div>
@@ -235,16 +272,18 @@ function ClassView({ exams, exam, setExamId, onStudent, reload }) {
   );
 }
 
+// 회차들에 나온 학생 목록(명렬표 이름 우선), 번호순
+function peopleOf(exams, students) {
+  const m = new Map();
+  for (const e of exams) for (const r of e.rows ?? []) {
+    const key = r.student_id || `${r.number}|${r.name}`;
+    if (!m.has(key)) m.set(key, { key, number: r.number, name: students.find((s) => s.id === r.student_id)?.name ?? r.name });
+  }
+  return [...m.values()].sort((a, b) => (Number(a.number) || 999) - (Number(b.number) || 999));
+}
+
 // ── 학생별 ──
-function StudentView({ exams, students, who, setWho }) {
-  const people = useMemo(() => {
-    const m = new Map();
-    for (const e of exams) for (const r of e.rows ?? []) {
-      const key = r.student_id || `${r.number}|${r.name}`;
-      if (!m.has(key)) m.set(key, { key, number: r.number, name: students.find((s) => s.id === r.student_id)?.name ?? r.name });
-    }
-    return [...m.values()].sort((a, b) => (Number(a.number) || 999) - (Number(b.number) || 999));
-  }, [exams, students]);
+function StudentView({ exams, people, who, setWho, showRank }) {
   const key = people.some((p) => p.key === who) ? who : people[0]?.key;
   const me = people.find((p) => p.key === key);
   const hist = key ? studentHistory(exams, key) : [];
@@ -263,7 +302,7 @@ function StudentView({ exams, students, who, setWho }) {
           </select>
           {last && (
             <span className="small grow">
-              최근 <b>{last.exam.name}</b> 평균 <b>{last.me.avg}</b>점 · 석차 {last.me.rank}/{last.stats.students.length}
+              최근 <b>{last.exam.name}</b> 평균 <b>{last.me.avg}</b>점{showRank && ` · 석차 ${last.me.rank}/${last.stats.students.length}`}
               {prev && <> · 지난번보다 <b className={last.me.avg >= prev.me.avg ? 'up' : 'down'}>{last.me.avg >= prev.me.avg ? '▲' : '▼'}{Math.abs(round1(last.me.avg - prev.me.avg))}</b></>}
             </span>
           )}
