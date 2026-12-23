@@ -207,6 +207,29 @@ function Notices({ kind, day, today, notices, tasks, categories, run }) {
   );
 }
 
+// 첨부서류: 자주 쓰는 것 누르기 + 직접 입력 (쉼표로 이어 저장)
+const DOCS = ['진료확인서', '처방전', '약봉투', '학부모의견서', '담임의견서', '진단서'];
+function DocsPicker({ value, onChange }) {
+  const [text, setText] = useState('');
+  const list = value ? value.split(', ').filter(Boolean) : [];
+  const toggle = (d) => onChange((list.includes(d) ? list.filter((x) => x !== d) : [...list, d]).join(', '));
+  const add = () => {
+    const names = text.split(/[,，]/).map((x) => x.trim()).filter(Boolean).filter((x) => !list.includes(x));
+    if (names.length) onChange([...list, ...names].join(', '));
+    setText('');
+  };
+  const custom = list.filter((d) => !DOCS.includes(d));
+  return (
+    <div className="row wrap small docs-pick">
+      <span className="muted">첨부서류</span>
+      {DOCS.map((d) => <button key={d} type="button" className={list.includes(d) ? 'chip on' : 'chip'} onClick={() => toggle(d)}>{d}</button>)}
+      {custom.map((d) => <button key={d} type="button" className="chip on" onClick={() => toggle(d)} title="눌러서 빼기">{d} ×</button>)}
+      <input className="docs-input" placeholder="직접 입력 (Enter)" value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } }} onBlur={add} />
+    </div>
+  );
+}
+
 // ── 출결 ──────────────────────────────
 function Attendance({ day, month, students, records, run }) {
   const [editing, setEditing] = useState(null); // student id
@@ -259,13 +282,7 @@ function Attendance({ day, month, students, records, run }) {
                     <input placeholder="사유 (예: 감기, 병원진료, 현장체험학습)" value={form.memo} onChange={(e) => setForm({ ...form, memo: e.target.value })} />
                     {form.type === 'absent' && (
                       <>
-                        <div className="row wrap small">
-                          <span className="muted">첨부서류</span>
-                          {['진료확인서', '처방전', '학부모의견서', '담임의견서', '진단서'].map((d) => (
-                            <button key={d} type="button" className={form.docs.split(', ').includes(d) ? 'chip on' : 'chip'}
-                              onClick={() => { const set = new Set(form.docs ? form.docs.split(', ') : []); if (set.has(d)) set.delete(d); else set.add(d); setForm({ ...form, docs: [...set].join(', ') }); }}>{d}</button>
-                          ))}
-                        </div>
+                        <DocsPicker value={form.docs} onChange={(docs) => setForm({ ...form, docs })} />
                         {form.reason === 'approved' && /체험\s*학습/.test(form.memo) && <p className="small muted">현장체험학습은 첨부서류가 ‘체험학습신청서, 보고서’로 자동으로 적혀요.</p>}
                         <label className="row small">
                           <span className="muted">여러 날이면 ~</span>
