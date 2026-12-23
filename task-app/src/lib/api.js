@@ -901,6 +901,7 @@ export async function clearClassData() {
   check(await supabase.from('class_students').delete().neq('id', '00000000-0000-0000-0000-000000000000'));
   check(await supabase.from('class_notices').delete().neq('id', '00000000-0000-0000-0000-000000000000'));
   await supabase.from('class_seating').delete().neq('user_id', '00000000-0000-0000-0000-000000000000'); // 자리 배치 기록도 (표가 없으면 그냥 넘어감)
+  await supabase.from('class_exams').delete().neq('id', '00000000-0000-0000-0000-000000000000'); // 성적도
 }
 
 // ── 일지(플래너): 날짜마다 메모·교시별 기록·하루 기록 ──────
@@ -984,4 +985,19 @@ async function removeClassImages(filter) {
   if (error || !data?.length) return;
   await supabase.storage.from(FILES).remove(data.map((i) => i.path));
   check(await supabase.from('class_images').delete().in('id', data.map((i) => i.id)));
+}
+
+// ── 📊 학급 성적: 회차마다 한 줄(class_exams, 본인만). 표가 아직 없으면 null ──
+export async function loadExams() {
+  const { data, error } = await supabase.from('class_exams').select('*').order('day');
+  return error ? null : data;
+}
+export async function saveExam({ id, name, day, subjects, rows }) {
+  const row = { name: name.trim(), day, subjects, rows };
+  return id
+    ? check(await supabase.from('class_exams').update(row).eq('id', id).select().single())
+    : check(await supabase.from('class_exams').insert(row).select().single());
+}
+export async function deleteExam(id) {
+  check(await supabase.from('class_exams').delete().eq('id', id));
 }

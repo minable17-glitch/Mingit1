@@ -1608,3 +1608,48 @@ html { font-size: 16px; }
 .postit-done:hover { background: #12a150; color: #fff; opacity: 1; }
 @media (hover: none) { .postit-done { opacity: .9; } }
 .postit-wrap > .postit .postit-title { padding-right: 56px; }
+
+/* ── 📊 학급 성적 ── */
+.grades-head h2 { margin: 0; }
+.grades-import { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.grades-import label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.grades-import input { min-height: 44px; }
+.grades-import .button-like { flex-direction: row; align-items: center; justify-content: center; color: #fff; font-size: 0.95rem; padding: 0 18px; min-height: 44px; cursor: pointer; }
+.grade-table-wrap { overflow-x: auto; margin: 10px 0 6px; }
+.grade-table { border-collapse: collapse; font-size: 0.9rem; min-width: 100%; font-variant-numeric: tabular-nums; }
+.grade-table th, .grade-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+.grade-table thead th { color: var(--muted); font-weight: 600; font-size: 0.82rem; }
+.grade-table .name { text-align: left; position: sticky; left: 0; background: var(--card); }
+.grade-table tr.click { cursor: pointer; }
+.grade-table tr.click:hover td, .grade-table tr.click:hover th { background: var(--fill); }
+.grade-table td.low { color: #B3321F; font-weight: 700; background: color-mix(in srgb, #B3321F 8%, transparent); }
+.grade-table td.high { font-weight: 800; }
+.grade-table td.sum { font-weight: 700; }
+.grade-table tfoot th, .grade-table tfoot td { font-weight: 700; color: var(--muted); border-top: 2px solid var(--line); }
+.weak-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 10px; margin: 8px 0 12px; }
+.weak-card { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--fill); border: 1px solid var(--line); }
+.weak-card b { font-size: 1.05rem; }
+.weak-card.worst { border-color: #B3321F; background: color-mix(in srgb, #B3321F 7%, var(--card)); }
+.weak-num { font-weight: 800; color: #B3321F; }
+.grades-sub { font-size: 0.95rem; margin: 14px 0 6px; }
+.up { color: #12a150; } .down { color: #B3321F; }
+.bar-compare { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.bar-compare li { display: grid; grid-template-columns: 4.5em 1fr auto; gap: 10px; align-items: center; }
+.bc-name { font-weight: 700; font-size: 0.9rem; }
+.bc-track { position: relative; height: 16px; background: var(--fill); border-radius: 4px; }
+.bc-bar { position: absolute; left: 0; top: 0; bottom: 0; background: #3182f6; border-radius: 4px; }
+.bc-bar.low { background: #B3321F; }
+.bc-avg { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 1px; transform: translateX(-1px); }
+.bc-num { font-variant-numeric: tabular-nums; min-width: 5.5em; text-align: right; }
+.line-chart { margin: 12px 0 18px; position: relative; }
+.line-chart figcaption { font-weight: 700; font-size: 0.95rem; margin-bottom: 4px; }
+.line-chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.lc-grid { stroke: var(--line); stroke-width: 1; }
+.lc-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.lc-tick { font-size: 12px; fill: var(--muted); }
+.lc-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.82rem; color: var(--text); margin-top: 4px; }
+.lc-legend i, .lc-tip i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.lc-legend i.dash { background: repeating-linear-gradient(90deg, #9aa0a6 0 4px, transparent 4px 7px) !important; }
+.lc-tip { position: absolute; top: 26px; right: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.12); display: flex; flex-direction: column; gap: 2px; font-size: 0.82rem; pointer-events: none; min-width: 140px; }
+@media (min-width: 1100px) { .grades { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; align-items: start; } .grades > .grades-head, .grades > .privacy-line { grid-column: 1 / -1; } }
+.grades-head .seg { width: auto; min-width: 200px; }

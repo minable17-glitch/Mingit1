@@ -1,4 +1,4 @@
--- 업무 챙김 한 번에 설치 (schema.sql + schema_phase2.sql + schema_public.sql + schema_links.sql + schema_mcp.sql + schema_push.sql + schema_notes.sql + schema_today.sql + schema_throw.sql + schema_class.sql + schema_planner.sql + schema_files.sql + schema_look.sql + schema_seating.sql + schema_classimg.sql + 관리자 이메일 등록)
+-- 업무 챙김 한 번에 설치 (schema.sql + schema_phase2.sql + schema_public.sql + schema_links.sql + schema_mcp.sql + schema_push.sql + schema_notes.sql + schema_today.sql + schema_throw.sql + schema_class.sql + schema_planner.sql + schema_files.sql + schema_look.sql + schema_seating.sql + schema_classimg.sql + schema_grades.sql + 관리자 이메일 등록)
 -- 업무 챙김용 새 Supabase 프로젝트의 SQL Editor에 전체를 붙여넣고 Run 한 번. 여러 번 실행해도 안전합니다.
 -- (GitHub 배포 작업이 배포할 때마다 이 파일을 자동으로 실행합니다.)
 -- ※ schema*.sql 을 고치면 이 파일도 같이 고쳐야 합니다.
@@ -895,6 +895,38 @@ create index if not exists class_images_note_idx on public.class_images (note_id
 alter table public.class_images enable row level security;
 drop policy if exists owner_all on public.class_images;
 create policy owner_all on public.class_images for all
+  using (user_id = auth.uid() and public.is_allowed())
+  with check (user_id = auth.uid() and public.is_allowed());
+
+-- 업무 챙김 — 📊 학급 성적(회차마다 과목·학생 점수를 한 줄 jsonb로). 학급 기록처럼 본인만 보기. 여러 번 실행해도 안전합니다.
+
+-- 안전장치: 업무 챙김 전용 프로젝트에서만 실행
+do $$
+declare others text;
+begin
+  select string_agg(table_name, ', ' order by table_name) into others
+  from information_schema.tables
+  where table_schema = 'public'
+    and obj_description(format('public.%I', table_name)::regclass, 'pg_class') is distinct from 'task-keeper';
+  if others is not null then
+    raise exception '다른 앱이 쓰고 있는 프로젝트입니다 (이미 있는 표: %). 업무 챙김용으로 새로 만든 빈 프로젝트의 SQL Editor에서 실행하세요. 아무것도 바뀌지 않았습니다.', others;
+  end if;
+end $$;
+
+create table if not exists public.class_exams (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name text not null,                          -- 회차 이름 (예: 1학기 중간)
+  day date not null default current_date,      -- 시험 날짜(순서용)
+  subjects jsonb not null default '[]'::jsonb,  -- ["국어", "수학", …]
+  rows jsonb not null default '[]'::jsonb,      -- [{ student_id, number, name, scores: { 국어: 87 } }]
+  created_at timestamptz not null default now()
+);
+comment on table public.class_exams is 'task-keeper';
+create index if not exists class_exams_user_idx on public.class_exams (user_id, day);
+alter table public.class_exams enable row level security;
+drop policy if exists owner_all on public.class_exams;
+create policy owner_all on public.class_exams for all
   using (user_id = auth.uid() and public.is_allowed())
   with check (user_id = auth.uid() and public.is_allowed());
 
